@@ -1,4 +1,4 @@
-const CACHE_NAME = 'automate-gym-pwa-v1-2-0';
+const CACHE_NAME = 'automate-gym-pwa-v1-3-0';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,8 @@ const PRECACHE_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './icons/og-share-card.png'
 ];
 
 self.addEventListener('install', (event) => {

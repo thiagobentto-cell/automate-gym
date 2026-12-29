@@ -81,6 +81,21 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Automate Gym" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Automate Gym" />
+  <meta property="og:title" content="Automate Gym — by Automate Team" />
+  <meta property="og:description" content="Treinos oficiais, Cardio e sincronização na nuvem com Conta Google. Instale como app!" />
+  <meta property="og:url" content="https://thiagobentto-cell.github.io/automate-gym/" />
+  <meta property="og:image" content="https://thiagobentto-cell.github.io/automate-gym/icons/og-share-card.png" />
+  <meta property="og:image:secure_url" content="https://thiagobentto-cell.github.io/automate-gym/icons/og-share-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Logo Automate Gym — by Automate Team" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Automate Gym — by Automate Team" />
+  <meta name="twitter:description" content="Treinos oficiais, Cardio e sincronização na nuvem com Conta Google. Instale como app!" />
+  <meta name="twitter:image" content="https://thiagobentto-cell.github.io/automate-gym/icons/og-share-card.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -607,7 +622,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.2.0-pwa',
+          version: 'v1.3.0-export',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -634,7 +649,14 @@
         calendarMonth: new Date().getMonth(),
         selectedCalendarDate: getTodayIso(),
         lastSavedSnapshotId: '',
-        exportFormat: 'csv',
+        exportFormat: 'xlsx',
+        driveExport: {
+          uploading: false,
+          lastFileUrl: '',
+          lastFileName: '',
+          errorMsg: '',
+          needsApiEnable: false
+        },
         restConfig: {
           aqSec: 60,
           recSec: 90,
@@ -3278,6 +3300,423 @@
           .replace(/"/g, '&quot;');
       }
 
+      // -------------------- GERADOR NATIVO .XLSX (OOXML ZIP — ZERO DEPENDÊNCIA EXTERNA) --------------------
+      function escapeXml(str) {
+        return String(str === null || str === undefined ? '' : str)
+          .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&apos;');
+      }
+
+      function colIndexToExcel(idx) {
+        let n = idx + 1;
+        let out = '';
+        while (n > 0) {
+          const rem = (n - 1) % 26;
+          out = String.fromCharCode(65 + rem) + out;
+          n = Math.floor((n - 1) / 26);
+        }
+        return out;
+      }
+
+      const CRC32_TABLE = (() => {
+        const tbl = new Uint32Array(256);
+        for (let i = 0; i < 256; i++) {
+          let c = i;
+          for (let j = 0; j < 8; j++) {
+            c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+          }
+          tbl[i] = c >>> 0;
+        }
+        return tbl;
+      })();
+
+      function crc32Bytes(bytes) {
+        let crc = 0xFFFFFFFF;
+        for (let i = 0; i < bytes.length; i++) {
+          crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+        }
+        return (crc ^ 0xFFFFFFFF) >>> 0;
+      }
+
+      function utf8Bytes(str) {
+        if (typeof TextEncoder !== 'undefined') {
+          return new TextEncoder().encode(String(str));
+        }
+        const s = unescape(encodeURIComponent(String(str)));
+        const out = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+        return out;
+      }
+
+      function buildStoredZip(files) {
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+
+        files.forEach((f) => {
+          const nameBytes = utf8Bytes(f.name);
+          const dataBytes = (f.data instanceof Uint8Array) ? f.data : utf8Bytes(f.data);
+          const crc = crc32Bytes(dataBytes);
+
+          // Local file header (30 bytes + name)
+          const lfh = new Uint8Array(30 + nameBytes.length);
+          const ldv = new DataView(lfh.buffer);
+          ldv.setUint32(0, 0x04034b50, true); // signature
+          ldv.setUint16(4, 20, true);         // version needed
+          ldv.setUint16(6, 0x0800, true);     // UTF-8 filename flag
+          ldv.setUint16(8, 0, true);          // method 0 (STORE)
+          ldv.setUint16(10, 0, true);         // mod time
+          ldv.setUint16(12, 0x5421, true);    // mod date
+          ldv.setUint32(14, crc, true);       // crc-32
+          ldv.setUint32(18, dataBytes.length, true); // compressed size
+          ldv.setUint32(22, dataBytes.length, true); // uncompressed size
+          ldv.setUint16(26, nameBytes.length, true); // filename len
+          ldv.setUint16(28, 0, true);         // extra len
+          lfh.set(nameBytes, 30);
+
+          localParts.push(lfh, dataBytes);
+
+          // Central directory header (46 bytes + name)
+          const cdh = new Uint8Array(46 + nameBytes.length);
+          const cdv = new DataView(cdh.buffer);
+          cdv.setUint32(0, 0x02014b50, true); // signature
+          cdv.setUint16(4, 20, true);         // version made by
+          cdv.setUint16(6, 20, true);         // version needed
+          cdv.setUint16(8, 0x0800, true);     // UTF-8 flag
+          cdv.setUint16(10, 0, true);         // method 0 (STORE)
+          cdv.setUint16(12, 0, true);         // mod time
+          cdv.setUint16(14, 0x5421, true);    // mod date
+          cdv.setUint32(16, crc, true);       // crc-32
+          cdv.setUint32(20, dataBytes.length, true); // comp size
+          cdv.setUint32(24, dataBytes.length, true); // uncomp size
+          cdv.setUint16(28, nameBytes.length, true); // filename len
+          cdv.setUint16(30, 0, true);         // extra len
+          cdv.setUint16(32, 0, true);         // comment len
+          cdv.setUint16(34, 0, true);         // disk start
+          cdv.setUint16(36, 0, true);         // internal attr
+          cdv.setUint32(38, 0, true);         // external attr
+          cdv.setUint32(42, offset, true);    // local header offset
+          cdh.set(nameBytes, 46);
+
+          centralParts.push(cdh);
+          offset += lfh.length + dataBytes.length;
+        });
+
+        const centralSize = centralParts.reduce((a, b) => a + b.length, 0);
+        const eocd = new Uint8Array(22);
+        const edv = new DataView(eocd.buffer);
+        edv.setUint32(0, 0x06054b50, true);
+        edv.setUint16(4, 0, true);
+        edv.setUint16(6, 0, true);
+        edv.setUint16(8, files.length, true);
+        edv.setUint16(10, files.length, true);
+        edv.setUint32(12, centralSize, true);
+        edv.setUint32(16, offset, true);
+        edv.setUint16(20, 0, true);
+
+        const totalLen = offset + centralSize + eocd.length;
+        const out = new Uint8Array(totalLen);
+        let pos = 0;
+        localParts.forEach((p) => { out.set(p, pos); pos += p.length; });
+        centralParts.forEach((p) => { out.set(p, pos); pos += p.length; });
+        out.set(eocd, pos);
+        return out;
+      }
+
+      function buildWorksheetXml(rows, colWidths) {
+        const colsXml = Array.isArray(colWidths) && colWidths.length > 0
+          ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+          : '';
+        const rowsXml = rows.map((r, rIdx) => {
+          const isHeader = rIdx === 0;
+          const cellsXml = r.map((val, cIdx) => {
+            const ref = `${colIndexToExcel(cIdx)}${rIdx + 1}`;
+            const styleAttr = isHeader ? ' s="1"' : '';
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              return `<c r="${ref}"${styleAttr}><v>${val}</v></c>`;
+            }
+            return `<c r="${ref}" t="inlineStr"${styleAttr}><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+          }).join('');
+          return `<row r="${rIdx + 1}">${cellsXml}</row>`;
+        }).join('');
+        return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+          + `${colsXml}<sheetData>${rowsXml}</sheetData></worksheet>`;
+      }
+
+      function buildXlsxBinary(sheets) {
+        const safeSheets = (Array.isArray(sheets) && sheets.length > 0) ? sheets : [{ name: 'Resumo', rows: [['Sem dados']], colWidths: [20] }];
+        const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+          + `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`
+          + `<Default Extension="xml" ContentType="application/xml"/>`
+          + `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`
+          + `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`
+          + safeSheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
+          + `</Types>`;
+
+        const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+          + `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>`
+          + `</Relationships>`;
+
+        const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`
+          + `<sheets>`
+          + safeSheets.map((s, i) => `<sheet name="${escapeXml(String(s.name || ('Sheet' + (i + 1))).slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')
+          + `</sheets></workbook>`;
+
+        const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+          + safeSheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+          + `<Relationship Id="rId${safeSheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+          + `</Relationships>`;
+
+        const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+          + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+          + `<fonts count="2">`
+          + `<font><sz val="11"/><name val="Calibri"/></font>`
+          + `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>`
+          + `</fonts>`
+          + `<fills count="3">`
+          + `<fill><patternFill patternType="none"/></fill>`
+          + `<fill><patternFill patternType="gray125"/></fill>`
+          + `<fill><patternFill patternType="solid"><fgColor rgb="FFB42335"/><bgColor indexed="64"/></patternFill></fill>`
+          + `</fills>`
+          + `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>`
+          + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
+          + `<cellXfs count="2">`
+          + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`
+          + `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>`
+          + `</cellXfs>`
+          + `</styleSheet>`;
+
+        const zipEntries = [
+          { name: '[Content_Types].xml', data: contentTypes },
+          { name: '_rels/.rels', data: rootRels },
+          { name: 'xl/workbook.xml', data: workbookXml },
+          { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+          { name: 'xl/styles.xml', data: stylesXml }
+        ];
+        safeSheets.forEach((s, i) => {
+          zipEntries.push({
+            name: `xl/worksheets/sheet${i + 1}.xml`,
+            data: buildWorksheetXml(s.rows, s.colWidths)
+          });
+        });
+
+        return buildStoredZip(zipEntries);
+      }
+
+      function buildWorkbookForSnapshots(entries) {
+        const normalized = (Array.isArray(entries) ? entries : []).map((h) => normalizeSnapshotEntry(h));
+        const resumoRows = [[
+          'Data', 'Salvo em', 'Usuário', 'Treino ID', 'Treino', 'Versão',
+          'Duração (min)', 'Volume Total (kg)', 'Séries Feitas', 'Séries Planejadas',
+          'Reps Reais', 'Meta Reps', 'Cardio Máquina', 'Cardio (min)', 'Observações'
+        ]];
+        const seriesRows = [[
+          'Data', 'Usuário', 'Treino ID', 'Treino', 'Versão', 'Exercício',
+          'Série', 'Fase', 'Técnica', 'Carga (kg)', 'Reps', 'Volume (kg)',
+          'Meta Faixa', 'Meta Reps', 'Reps Reais'
+        ]];
+
+        normalized.forEach((h) => {
+          resumoRows.push([
+            h.date,
+            h.savedAt || '',
+            h.userName || 'Atleta',
+            h.workoutId,
+            h.workoutName,
+            'v' + h.version,
+            Number(h.durationMin || 0),
+            h.workoutId === 'CARDIO' ? 0 : Number(h.volumeKg || 0),
+            Number(h.completedSetsTotal || 0),
+            Number(h.plannedSetsTotal || 0),
+            Number(h.actualRepsTotal || 0),
+            Number(h.targetRepsTotal || 0),
+            (h.cardio && h.cardio.done) ? (h.cardio.machineLabel || '') : '',
+            (h.cardio && h.cardio.done) ? Number(h.cardio.minutes || 0) : 0,
+            h.notes || ''
+          ]);
+
+          h.exercisesSnapshot.forEach((ex) => {
+            ex.sets.forEach((s, idx) => {
+              seriesRows.push([
+                h.date,
+                h.userName || 'Atleta',
+                h.workoutId,
+                h.workoutName,
+                'v' + h.version,
+                ex.name,
+                idx + 1,
+                PHASE_META[s.phase]?.label || s.phase,
+                TECH_META[s.technique]?.label || s.technique,
+                Number(s.weight || 0),
+                Number(s.reps || 0),
+                Math.round(Number(s.weight || 0) * Number(s.reps || 0) * 10) / 10,
+                s.repRange || '',
+                Number(s.targetReps || 0),
+                Number(s.reps || 0)
+              ]);
+            });
+          });
+
+          if (h.cardio && h.cardio.done) {
+            seriesRows.push([
+              h.date,
+              h.userName || 'Atleta',
+              h.workoutId,
+              h.workoutName,
+              'v' + h.version,
+              `Cardio - ${h.cardio.machineLabel}`,
+              1,
+              'Cardio',
+              `${h.cardio.minutes} min`,
+              0,
+              Number(h.cardio.minutes || 0),
+              0,
+              'min',
+              Number(h.cardio.minutes || 0),
+              Number(h.cardio.minutes || 0)
+            ]);
+          }
+        });
+
+        const sheets = [
+          { name: 'Resumo', rows: resumoRows, colWidths: [12, 16, 20, 10, 22, 8, 13, 16, 12, 15, 11, 11, 18, 12, 28] },
+          { name: 'Series_Detalhadas', rows: seriesRows, colWidths: [12, 20, 10, 22, 8, 28, 7, 11, 14, 11, 8, 12, 11, 11, 11] }
+        ];
+        return { binary: buildXlsxBinary(sheets), resumoCount: normalized.length, seriesCount: Math.max(0, seriesRows.length - 1), resumoRows, seriesRows };
+      }
+
+      // -------------------- SALVAR EXPORTAÇÃO NO GOOGLE DRIVE (DRIVE.FILE) --------------------
+      let driveAccessToken = '';
+      let driveTokenExpiry = 0;
+
+      function buildMultipartDriveBody(filename, mime, contentBytes, boundary) {
+        const meta = JSON.stringify({ name: filename, mimeType: mime });
+        const head = utf8Bytes(
+          `--${boundary}\r\n` +
+          `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+          `${meta}\r\n` +
+          `--${boundary}\r\n` +
+          `Content-Type: ${mime}\r\n\r\n`
+        );
+        const tail = utf8Bytes(`\r\n--${boundary}--`);
+        const fileBytes = (contentBytes instanceof Uint8Array) ? contentBytes : utf8Bytes(contentBytes);
+        const combined = new Uint8Array(head.length + fileBytes.length + tail.length);
+        combined.set(head, 0);
+        combined.set(fileBytes, head.length);
+        combined.set(tail, head.length + fileBytes.length);
+        return combined;
+      }
+
+      async function requestGoogleDriveAccessToken() {
+        if (driveAccessToken && Date.now() < driveTokenExpiry) {
+          return driveAccessToken;
+        }
+        if (!fbAuth || typeof firebase === 'undefined' || !firebase.auth) {
+          throw new Error('SDK do Google não carregado. Verifique sua conexão e recarregue a página.');
+        }
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.addScope('https://www.googleapis.com/auth/drive.file');
+        const params = { prompt: 'consent' };
+        if (state.cloudAuth && state.cloudAuth.user && state.cloudAuth.user.email) {
+          params.login_hint = state.cloudAuth.user.email;
+        }
+        provider.setCustomParameters(params);
+        const result = await fbAuth.signInWithPopup(provider);
+        const token = result && result.credential && result.credential.accessToken;
+        if (!token) {
+          throw new Error('Não foi possível obter permissão do Google Drive. Tente novamente no Chrome/Safari.');
+        }
+        driveAccessToken = token;
+        driveTokenExpiry = Date.now() + 45 * 60 * 1000;
+        return token;
+      }
+
+      async function saveExportToGoogleDrive() {
+        if (state.driveExport.uploading) return;
+        const payload = buildExportPayload();
+        state.driveExport.uploading = true;
+        state.driveExport.errorMsg = '';
+        state.driveExport.needsApiEnable = false;
+        state.driveExport.lastFileUrl = '';
+        state.driveExport.lastFileName = '';
+        render();
+
+        try {
+          const token = await requestGoogleDriveAccessToken();
+          const boundary = 'automate_gym_drive_' + Date.now();
+          const contentBytes = payload.binary ? payload.binary : utf8Bytes(payload.text);
+          const cleanMime = String(payload.mime || 'application/octet-stream').split(';')[0].trim();
+          const bodyBytes = buildMultipartDriveBody(payload.filename, cleanMime, contentBytes, boundary);
+
+          const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${token}`,
+              'Content-Type': `multipart/related; boundary=${boundary}`
+            },
+            body: bodyBytes
+          });
+
+          if (res.status === 401) {
+            driveAccessToken = '';
+            driveTokenExpiry = 0;
+            throw new Error('Sessão do Google Drive expirou. Toque novamente para autorizar.');
+          }
+
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => '');
+            if (res.status === 403 && (errTxt.includes('accessNotConfigured') || errTxt.toLowerCase().includes('has not been used') || errTxt.toLowerCase().includes('drive api'))) {
+              state.driveExport.needsApiEnable = true;
+              throw new Error('A Google Drive API ainda não está ativada no projeto Firebase automate-gym-5460d. Ative no Google Cloud Console (1 clique) ou use Baixar / Enviar abaixo.');
+            }
+            throw new Error(`Falha ao enviar para o Google Drive (HTTP ${res.status}).`);
+          }
+
+          const data = await res.json().catch(() => ({}));
+          state.driveExport.lastFileName = data.name || payload.filename;
+          state.driveExport.lastFileUrl = data.webViewLink || (data.id ? `https://drive.google.com/file/d/${data.id}/view` : 'https://drive.google.com/drive/my-drive');
+          showToast(`Salvo no Google Drive: ${state.driveExport.lastFileName}`);
+        } catch (err) {
+          const code = err && err.code ? String(err.code) : '';
+          if (code === 'auth/popup-closed-by-user') {
+            state.driveExport.errorMsg = 'Autorização do Google Drive cancelada.';
+          } else if (code === 'auth/popup-blocked') {
+            state.driveExport.errorMsg = 'O navegador bloqueou a janela do Google Drive. Libere pop-ups ou use Baixar.';
+          } else {
+            state.driveExport.errorMsg = (err && err.message) ? err.message : 'Não foi possível salvar no Google Drive.';
+          }
+          showToast(state.driveExport.errorMsg);
+        } finally {
+          state.driveExport.uploading = false;
+          render();
+        }
+      }
+
+      async function shareExportFileFallback() {
+        const payload = buildExportPayload();
+        const cleanMime = String(payload.mime || 'application/octet-stream').split(';')[0].trim();
+        const content = payload.binary ? payload.binary : payload.text;
+        try {
+          if (typeof File !== 'undefined' && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+            const file = new File([content], payload.filename, { type: cleanMime });
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ title: payload.filename, text: 'Exportação Automate Gym', files: [file] });
+              return;
+            }
+          }
+        } catch (err) {}
+        triggerBlobDownload(payload.filename, payload.mime, content);
+      }
+
       function buildExportPayload() {
         const rows = [];
         const normalizedEntries = state.historyEntries.map((h) => normalizeSnapshotEntry(h));
@@ -3304,10 +3743,32 @@
           }
         });
 
+        if (state.exportFormat === 'xlsx') {
+          const wb = buildWorkbookForSnapshots(normalizedEntries);
+          const tsvHeader = 'data\tusuario\ttreino_id\ttreino\tversao\texercicio\tserie\tfase\ttecnica\tcarga_kg\treps\tvolume_kg\tmeta_faixa\tmeta_reps\treps_reais';
+          const tsvLines = rows.map((r) => `${r.data}\t${r.usuario}\t${r.treino_id}\t${r.treino}\t${r.versao}\t${r.exercicio}\t${r.serie}\t${r.fase}\t${r.tecnica}\t${r.carga_kg}\t${r.reps}\t${r.volume_kg}\t${r.meta_faixa}\t${r.meta_reps}\t${r.reps_reais}`);
+          const previewText = [
+            `Planilha Excel (.xlsx) pronta para download ou Google Drive`,
+            `• Aba 1 — Resumo: ${wb.resumoCount} sessão(ões)`,
+            `• Aba 2 — Series_Detalhadas: ${wb.seriesCount} registro(s) (força + cardio)`,
+            `• Tamanho estimado: ${(wb.binary.length / 1024).toFixed(1)} KB`
+          ].join('\n');
+          return {
+            format: 'xlsx',
+            mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            filename: `automate_gym_historico_${getTodayIso()}.xlsx`,
+            binary: wb.binary,
+            text: [tsvHeader, ...tsvLines].join('\n'),
+            previewText,
+            isBinary: true,
+            summaryCount: wb.resumoCount,
+            detailCount: wb.seriesCount
+          };
+        }
         if (state.exportFormat === 'csv') {
           const header = 'data,usuario,treino_id,treino,versao,exercicio,serie,fase,tecnica,carga_kg,reps,volume_kg,meta_faixa,meta_reps,reps_reais';
           const lines = rows.map((r) => `${r.data},"${r.usuario}",${r.treino_id},"${r.treino}",${r.versao},"${r.exercicio}",${r.serie},"${r.fase}","${r.tecnica}",${r.carga_kg},${r.reps},${r.volume_kg},"${r.meta_faixa}",${r.meta_reps},${r.reps_reais}`);
-          return { mime: 'text/csv;charset=utf-8;', filename: 'automate_gym_historico.csv', text: [header, ...lines].join('\n') };
+          return { format: 'csv', mime: 'text/csv;charset=utf-8;', filename: 'automate_gym_historico.csv', text: [header, ...lines].join('\n'), isBinary: false };
         }
         if (state.exportFormat === 'json') {
           const payload = {
@@ -3315,14 +3776,14 @@
             treinosVigentes: Object.values(state.workouts).map((w) => ({ id: w.id, nome: w.name, bloco: w.block, versao: w.version, historicoVersoes: w.versionHistory })),
             sessoesHistoricasImutaveis: normalizedEntries
           };
-          return { mime: 'application/json;charset=utf-8;', filename: 'automate_gym_backup.json', text: JSON.stringify(payload, null, 2) };
+          return { format: 'json', mime: 'application/json;charset=utf-8;', filename: 'automate_gym_backup.json', text: JSON.stringify(payload, null, 2), isBinary: false };
         }
         const summaryLines = normalizedEntries.map((h) => {
           const cTxt = (h.cardio && h.cardio.done) ? ` | Cardio: ${h.cardio.machineLabel} (${h.cardio.minutes} min)` : '';
           if (h.workoutId === 'CARDIO') return `• ${h.date} | CARDIO (${h.cardio ? h.cardio.machineLabel : h.workoutName}) | ${h.durationMin} min | ✓ Concluído`;
           return `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min${cTxt}`;
         });
-        return { mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n') };
+        return { format: 'text', mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n'), isBinary: false };
       }
 
       function renderHistorico() {
@@ -3566,14 +4027,17 @@
           `;
         } else {
           const payload = buildExportPayload();
+          const previewStr = payload.previewText || payload.text;
+          const fmtLabel = state.exportFormat === 'text' ? 'TXT' : state.exportFormat.toUpperCase();
           inner = `
             <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
               <div>
                 <h2 class="text-base font-bold text-[var(--foreground)]">Extração e Exportação de Dados</h2>
-                <p class="text-xs text-[var(--muted-foreground)]">${state.historyEntries.length} sessões históricas preservadas</p>
+                <p class="text-xs text-[var(--muted-foreground)]">${state.historyEntries.length} sessões históricas preservadas • Excel (.xlsx), CSV, JSON e TXT</p>
               </div>
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-4 gap-1.5">
                 ${[
+                  { id: 'xlsx', label: 'XLSX' },
                   { id: 'csv', label: 'CSV' },
                   { id: 'json', label: 'JSON' },
                   { id: 'text', label: 'Relatório' }
@@ -3583,11 +4047,33 @@
                   }">${f.label}</button>
                 `).join('')}
               </div>
-              <pre class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)] overflow-x-auto max-h-52 whitespace-pre-wrap break-all">${payload.text.slice(0, 900)}${payload.text.length > 900 ? '\n...' : ''}</pre>
+              <pre class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-mono text-[var(--foreground)] overflow-x-auto max-h-52 whitespace-pre-wrap break-all">${escapeHtml(previewStr.slice(0, 900))}${previewStr.length > 900 ? '\n...' : ''}</pre>
               <div class="grid grid-cols-2 gap-2">
-                <button id="btn-download-export" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Baixar ${state.exportFormat.toUpperCase()}</button>
+                <button id="btn-download-export" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Baixar ${fmtLabel}</button>
                 <button id="btn-copy-export" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">Copiar Dados</button>
               </div>
+              <button id="btn-export-gdrive" type="button" ${state.driveExport.uploading ? 'disabled' : ''} class="w-full h-11 rounded-xl soft-success-bg border soft-success-border text-[var(--success)] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
+                <span>${state.driveExport.uploading ? 'Enviando para o Google Drive...' : `Salvar ${fmtLabel} no meu Google Drive`}</span>
+              </button>
+              ${state.driveExport.lastFileUrl ? `
+                <div class="p-3 rounded-xl soft-success-bg border soft-success-border flex items-center justify-between gap-2 flex-wrap">
+                  <div class="min-w-0">
+                    <p class="text-xs font-bold text-[var(--success)]">✓ Salvo no seu Google Drive!</p>
+                    <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(state.driveExport.lastFileName)}</p>
+                  </div>
+                  <a href="${escapeHtml(state.driveExport.lastFileUrl)}" target="_blank" rel="noopener noreferrer" class="h-8 px-2.5 rounded-lg bg-[var(--card)] border soft-success-border text-xs font-bold text-[var(--success)] flex items-center shrink-0">Abrir no Google Drive ↗</a>
+                </div>
+              ` : ''}
+              ${state.driveExport.errorMsg ? `
+                <div class="p-3 rounded-xl soft-error-bg border border-[var(--error)] space-y-2">
+                  <p class="text-xs font-semibold text-[var(--error)] leading-snug">${escapeHtml(state.driveExport.errorMsg)}</p>
+                  ${state.driveExport.needsApiEnable ? `
+                    <button id="btn-export-fallback-share" type="button" class="w-full h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+                      Baixar / Enviar pelo Celular
+                    </button>
+                  ` : ''}
+                </div>
+              ` : ''}
             </section>
           `;
         }
@@ -4249,12 +4735,15 @@
             <div class="space-y-2">${snapsHtml}</div>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-2">
             <button id="btn-inspect-copy-report" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
-              Copiar Relatório
+              Copiar TXT
             </button>
-            <button id="btn-inspect-dl-report" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+            <button id="btn-inspect-dl-report" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
               Baixar TXT
+            </button>
+            <button id="btn-inspect-dl-xlsx" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+              Baixar XLSX
             </button>
           </div>
         `);
@@ -4264,6 +4753,10 @@
         document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
         document.getElementById('btn-inspect-copy-report').addEventListener('click', () => copyText(reportText, false));
         document.getElementById('btn-inspect-dl-report').addEventListener('click', () => triggerBlobDownload(`automate-gym-${safeName}.txt`, 'text/plain;charset=utf-8', reportText));
+        document.getElementById('btn-inspect-dl-xlsx').addEventListener('click', () => {
+          const wb = buildWorkbookForSnapshots(u.snapshotsList);
+          triggerBlobDownload(`automate-gym-${safeName}-${getTodayIso()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', wb.binary);
+        });
       }
 
       function openCustomWorkoutBuilder() {
@@ -4770,10 +5263,15 @@
         ` : '';
 
         openSheet(`
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <h2 class="text-base font-bold">Compartilhar Automate Gym</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">by Automate Team • Exclusivo Conta Master</p>
+          <div class="flex items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-12 h-10 rounded-xl bg-[#110e10] border border-[#671927] flex items-center justify-center shrink-0 shadow-sm" aria-hidden="true">
+                ${getTechBarbellSvg('w-10 h-7')}
+              </div>
+              <div class="min-w-0">
+                <h2 class="text-sm font-bold text-[var(--foreground)] truncate">Compartilhar Automate Gym</h2>
+                <p class="text-xs text-[var(--muted-foreground)] truncate">by Automate Team • Exclusivo Conta Master</p>
+              </div>
             </div>
             <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer">✕</button>
           </div>
@@ -5289,9 +5787,10 @@
         showToast('Copiado com sucesso!');
       }
 
-      function triggerBlobDownload(filename, mime, text) {
+      function triggerBlobDownload(filename, mime, content) {
         try {
-          const blob = new Blob([text], { type: mime });
+          const cleanMime = String(mime || 'application/octet-stream');
+          const blob = new Blob([content], { type: cleanMime });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url; a.download = filename;
@@ -5681,12 +6180,24 @@
           document.querySelectorAll('[data-cal-day]').forEach((btn) => { btn.onclick = () => { state.selectedCalendarDate = btn.dataset.calDay; render(); }; });
           document.querySelectorAll('[data-ver-filter]').forEach((btn) => { btn.onclick = () => { state.versionBlockFilter = btn.dataset.verFilter; render(); }; });
           document.querySelectorAll('[data-edit-workout]').forEach((btn) => { btn.onclick = () => openVersionEditorSheet(btn.dataset.editWorkout); });
-          document.querySelectorAll('[data-exp-fmt]').forEach((btn) => { btn.onclick = () => { state.exportFormat = btn.dataset.expFmt; render(); }; });
+          document.querySelectorAll('[data-exp-fmt]').forEach((btn) => {
+            btn.onclick = () => {
+              state.exportFormat = btn.dataset.expFmt;
+              state.driveExport.lastFileUrl = '';
+              state.driveExport.errorMsg = '';
+              state.driveExport.needsApiEnable = false;
+              render();
+            };
+          });
 
           const dlBtn = document.getElementById('btn-download-export');
-          if (dlBtn) dlBtn.onclick = () => { const p = buildExportPayload(); triggerBlobDownload(p.filename, p.mime, p.text); };
+          if (dlBtn) dlBtn.onclick = () => { const p = buildExportPayload(); triggerBlobDownload(p.filename, p.mime, p.binary || p.text); };
           const cpBtn = document.getElementById('btn-copy-export');
           if (cpBtn) cpBtn.onclick = () => { const p = buildExportPayload(); copyText(p.text, false); };
+          const gdBtn = document.getElementById('btn-export-gdrive');
+          if (gdBtn) gdBtn.onclick = saveExportToGoogleDrive;
+          const fbShareBtn = document.getElementById('btn-export-fallback-share');
+          if (fbShareBtn) fbShareBtn.onclick = shareExportFileFallback;
         }
 
         if (state.activeTab === 'admin') {
