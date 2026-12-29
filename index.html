@@ -192,7 +192,10 @@
       <!-- Dynamic view -->
     </main>
 
-    <!-- Sticky Bottom Navigation Bar (4 Tabs: Hoje, Treinar, Histórico, Admin) -->
+    <!-- Global Floating Rest Timer Dock (visible across tabs outside Treinar when active) -->
+    <div id="global-rest-dock" class="hidden sticky safe-bottom-dock z-30 mx-3.5 mb-2"></div>
+
+    <!-- Sticky Bottom Navigation Bar (4 Tabs: Hoje, Treinar, Evolução, Admin) -->
     <nav aria-label="Navegação principal" class="sticky bottom-0 z-30 bg-[var(--card)] border-t border-[var(--border)] px-2 pt-1.5 safe-pb-nav grid grid-cols-4 gap-1 sm:rounded-b-[28px]">
       <button data-tab="hoje" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -213,12 +216,10 @@
 
       <button data-tab="historico" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="4" width="18" height="18" rx="2" />
-          <line x1="16" y1="2" x2="16" y2="6" />
-          <line x1="8" y1="2" x2="8" y2="6" />
-          <line x1="3" y1="10" x2="21" y2="10" />
+          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+          <polyline points="16 7 22 7 22 13" />
         </svg>
-        <span>Histórico</span>
+        <span>Evolução</span>
       </button>
 
       <button data-tab="admin" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
@@ -600,7 +601,7 @@
 
       const state = {
         activeTab: 'hoje',
-        historySubTab: 'calendario',
+        historySubTab: 'evolucao',
         versionBlockFilter: 'all',
         accountRole: 'user', // 'user' (default public/regular user) | 'master' (admin panel unlocked)
         activeUserId: 'me',
@@ -622,7 +623,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.3.0-export',
+          version: 'v1.4.0-evolucao',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -2192,6 +2193,69 @@
         });
       }
 
+      function triggerHaptic(pattern) {
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(pattern || 20);
+          }
+        } catch (err) {}
+      }
+
+      function updateGlobalRestDock() {
+        const dock = document.getElementById('global-rest-dock');
+        if (!dock) return;
+        const showGlobal = Boolean(state.restTimer.active && state.activeTab !== 'treinar');
+        if (!showGlobal) {
+          dock.classList.add('hidden');
+          dock.innerHTML = '';
+          return;
+        }
+        const pct = Math.max(0, Math.round((state.restTimer.seconds / Math.max(1, state.restTimer.total)) * 100));
+        dock.classList.remove('hidden');
+        dock.innerHTML = `
+          <div class="bg-[var(--card)] border border-[var(--primary)] rounded-2xl p-3 shadow-2xl space-y-2 animate-pop">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0 ${state.restTimer.paused ? 'bg-[var(--warning)]' : 'bg-[var(--primary)] circuit-pulse'}"></span>
+                <span class="text-xs font-bold text-[var(--foreground)] truncate">${escapeHtml(state.restTimer.modeLabel)}${state.restTimer.paused ? ' (Pausado)' : ''}</span>
+              </div>
+              <span id="global-rest-clock" class="text-base font-bold tabular-nums text-[var(--primary)] shrink-0">${formatTime(state.restTimer.seconds)}</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-[var(--content)] overflow-hidden">
+              <div id="global-rest-bar" class="h-full ${state.restTimer.paused ? 'bg-[var(--warning)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button data-global-rest-delta="-15" type="button" class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">-15s</button>
+              <button data-global-rest-delta="15" type="button" class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">+15s</button>
+              <button id="btn-global-rest-pause" type="button" class="flex-1 h-11 px-2 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">${state.restTimer.paused ? '▶ Retomar' : '⏸ Pausar'}</button>
+              <button id="btn-global-rest-skip" type="button" class="h-11 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Pular</button>
+            </div>
+          </div>
+        `;
+        dock.querySelectorAll('[data-global-rest-delta]').forEach((btn) => {
+          btn.onclick = () => {
+            triggerHaptic(12);
+            state.restTimer.seconds = Math.max(5, state.restTimer.seconds + Number(btn.dataset.globalRestDelta));
+            state.restTimer.total = Math.max(state.restTimer.total, state.restTimer.seconds);
+            updateGlobalRestDock();
+          };
+        });
+        const gPause = document.getElementById('btn-global-rest-pause');
+        if (gPause) gPause.onclick = () => {
+          triggerHaptic(12);
+          state.restTimer.paused = !state.restTimer.paused;
+          updateGlobalRestDock();
+          showToast(state.restTimer.paused ? 'Timer de descanso pausado.' : 'Timer de descanso retomado.');
+        };
+        const gSkip = document.getElementById('btn-global-rest-skip');
+        if (gSkip) gSkip.onclick = () => {
+          triggerHaptic(12);
+          state.restTimer.active = false;
+          state.restTimer.paused = false;
+          updateGlobalRestDock();
+        };
+      }
+
       setInterval(() => {
         const uid = getEffectiveUserId();
         const log = getUserLog(uid);
@@ -2203,14 +2267,21 @@
         if (state.restTimer.active && !state.restTimer.paused) {
           if (state.restTimer.seconds > 0) {
             state.restTimer.seconds -= 1;
+            const pctStr = Math.max(0, Math.round((state.restTimer.seconds / Math.max(1, state.restTimer.total)) * 100)) + '%';
             const rc = document.getElementById('rest-clock');
             const rb = document.getElementById('rest-bar');
+            const grc = document.getElementById('global-rest-clock');
+            const grb = document.getElementById('global-rest-bar');
             if (rc) rc.textContent = formatTime(state.restTimer.seconds);
-            if (rb) rb.style.width = Math.max(0, Math.round((state.restTimer.seconds / Math.max(1, state.restTimer.total)) * 100)) + '%';
+            if (rb) rb.style.width = pctStr;
+            if (grc) grc.textContent = formatTime(state.restTimer.seconds);
+            if (grb) grb.style.width = pctStr;
           } else {
             state.restTimer.active = false;
             state.restTimer.paused = false;
+            triggerHaptic([70, 50, 70]);
             showToast('Descanso concluído! Hora da próxima série.');
+            updateGlobalRestDock();
             if (state.activeTab === 'treinar') render();
           }
         }
@@ -3037,7 +3108,7 @@
         }).join('');
 
         const stepOptions = [1, 2.5, 5].map((step) => `
-          <button data-weight-step="${step}" type="button" class="h-8 px-2.5 rounded-lg text-xs font-semibold tabular-nums cursor-pointer ${
+          <button data-weight-step="${step}" type="button" class="h-11 px-3 rounded-xl text-xs font-bold tabular-nums cursor-pointer ${
             state.weightStep === step ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--border)]'
           }">±${step}kg</button>
         `).join('');
@@ -3048,7 +3119,7 @@
               <p class="text-xs font-bold text-[var(--foreground)]">Timer Automático (Todas as Séries)</p>
               <p class="text-xs text-[var(--muted-foreground)] tabular-nums truncate">AQ ${formatTime(state.restConfig.aqSec)} • REC ${formatTime(state.restConfig.recSec)} • VÁL ${formatTime(state.restConfig.valCompoundSec)}/${formatTime(state.restConfig.valIsolatorSec)}</p>
             </div>
-            <button id="btn-open-rest-config" type="button" class="shrink-0 h-8 px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Configurar</button>
+            <button id="btn-open-rest-config" type="button" class="shrink-0 h-11 px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Configurar</button>
           </div>
         `;
 
@@ -3068,8 +3139,8 @@
                   <span class="block text-xs text-[var(--muted-foreground)]">${item.label}</span>
                   <span class="block text-xs font-bold tabular-nums">${formatTime(item.sec)}</span>
                   <div class="grid grid-cols-2 gap-1">
-                    <button data-ex-rest-delta="${item.phase}:-15" type="button" class="h-7 rounded bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">-15</button>
-                    <button data-ex-rest-delta="${item.phase}:15" type="button" class="h-7 rounded bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">+15</button>
+                    <button data-ex-rest-delta="${item.phase}:-15" type="button" class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">-15</button>
+                    <button data-ex-rest-delta="${item.phase}:15" type="button" class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">+15</button>
                   </div>
                 </div>
               `).join('')}
@@ -3108,20 +3179,20 @@
                       ${(() => {
                         const prevHistSet = exHist.lastSets[sIdx];
                         if (prevHistSet && toFiniteNumber(prevHistSet.weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" class="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--primary)] tabular-nums cursor-pointer">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
+                          return `<button data-copy-prev="${sIdx}" type="button" class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
                         }
                         if (sIdx > 0 && toFiniteNumber(ex.sets[sIdx - 1].weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" class="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--primary)] tabular-nums cursor-pointer">Repetir #${sIdx} ↺</button>`;
+                          return `<button data-copy-prev="${sIdx}" type="button" class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer">Repetir #${sIdx} ↺</button>`;
                         }
                         return '';
                       })()}
-                      ${isExtraSet ? `<button data-del-set="${sIdx}" type="button" class="text-xs font-bold text-[var(--error)] px-1 cursor-pointer" title="Remover série extra">✕</button>` : ''}
+                      ${isExtraSet ? `<button data-del-set="${sIdx}" type="button" class="w-9 h-9 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
                     </div>
                   </div>
 
                   <div class="flex items-center gap-2">
                     <label class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0" for="tech-${sIdx}">Técnica:</label>
-                    <select id="tech-${sIdx}" data-set-tech="${sIdx}" class="flex-1 h-9 px-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+                    <select id="tech-${sIdx}" data-set-tech="${sIdx}" class="flex-1 h-11 px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
                       <option value="none" ${set.technique === 'none' ? 'selected' : ''}>Nenhuma</option>
                       <option value="back_off" ${set.technique === 'back_off' ? 'selected' : ''}>Back off set${isLast && ex.lastTech === 'back_off' ? ' (Última)' : ''}</option>
                       <option value="rest_pause" ${set.technique === 'rest_pause' ? 'selected' : ''}>Rest pause${isLast && ex.lastTech === 'rest_pause' ? ' (Última)' : ''}</option>
@@ -3132,19 +3203,19 @@
                   <div class="grid grid-cols-2 gap-2">
                     <div class="space-y-1">
                       <span class="block text-xs text-[var(--muted-foreground)]">Carga (kg)</span>
-                      <div class="h-11 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-1">
-                        <button data-adj-weight="${sIdx}:-1" type="button" aria-label="Diminuir carga" class="w-9 h-9 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
-                        <button data-open-keypad="weight:${sIdx}" type="button" class="flex-1 h-9 text-sm font-bold tabular-nums text-center cursor-pointer">${set.weight}</button>
-                        <button data-adj-weight="${sIdx}:1" type="button" aria-label="Aumentar carga" class="w-9 h-9 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
+                      <div class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-0.5">
+                        <button data-adj-weight="${sIdx}:-1" type="button" aria-label="Diminuir carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
+                        <button data-open-keypad="weight:${sIdx}" type="button" class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer">${set.weight}</button>
+                        <button data-adj-weight="${sIdx}:1" type="button" aria-label="Aumentar carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
                       </div>
                     </div>
 
                     <div class="space-y-1">
                       <span class="block text-xs text-[var(--muted-foreground)]">Reps (${set.repRange})</span>
-                      <div class="h-11 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-1">
-                        <button data-adj-reps="${sIdx}:-1" type="button" aria-label="Diminuir repetições" class="w-9 h-9 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
-                        <button data-open-keypad="reps:${sIdx}" type="button" class="flex-1 h-9 text-sm font-bold tabular-nums text-center cursor-pointer">${set.reps}</button>
-                        <button data-adj-reps="${sIdx}:1" type="button" aria-label="Aumentar repetições" class="w-9 h-9 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
+                      <div class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-0.5">
+                        <button data-adj-reps="${sIdx}:-1" type="button" aria-label="Diminuir repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
+                        <button data-open-keypad="reps:${sIdx}" type="button" class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer">${set.reps}</button>
+                        <button data-adj-reps="${sIdx}:1" type="button" aria-label="Aumentar repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
                       </div>
                     </div>
                   </div>
@@ -3154,7 +3225,7 @@
                   data-toggle-set="${sIdx}"
                   type="button"
                   aria-label="${set.done ? 'Desmarcar série' : 'Concluir série'}"
-                  class="w-[52px] h-[84px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer ${
+                  class="w-12 min-h-[88px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer ${
                     set.done
                       ? 'soft-primary-bg text-[var(--primary)] border-2 border-[var(--primary)]'
                       : 'bg-[var(--card)] border-2 border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)]'
@@ -3183,23 +3254,23 @@
               <div id="rest-bar" class="h-full ${state.restTimer.paused ? 'bg-[var(--warning)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${Math.max(0, Math.round((state.restTimer.seconds / Math.max(1, state.restTimer.total)) * 100))}%"></div>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
-              <button data-rest-delta="-15" type="button" class="h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">-15s</button>
-              <button data-rest-delta="15" type="button" class="h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">+15s</button>
-              <button id="btn-rest-pause" type="button" class="flex-1 h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">${state.restTimer.paused ? '▶ Retomar' : '⏸ Pausar'}</button>
+              <button data-rest-delta="-15" type="button" class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">-15s</button>
+              <button data-rest-delta="15" type="button" class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">+15s</button>
+              <button id="btn-rest-pause" type="button" class="flex-1 h-11 px-2 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">${state.restTimer.paused ? '▶ Retomar' : '⏸ Pausar'}</button>
               ${state.restTimer.postSetSec && state.restTimer.total !== state.restTimer.postSetSec
-                ? `<button id="btn-rest-postset" type="button" class="h-8 px-2 rounded-lg soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">Pós ${state.restTimer.postSetLabel}</button>`
+                ? `<button id="btn-rest-postset" type="button" class="h-11 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">Pós ${state.restTimer.postSetLabel}</button>`
                 : ''}
-              <button id="btn-rest-skip" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Pular</button>
+              <button id="btn-rest-skip" type="button" class="h-11 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Pular</button>
             </div>
           </div>
         ` : `
           <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] flex-wrap">
             <span class="text-xs text-[var(--muted-foreground)]">Descanso: <strong>${restInfo.label}</strong></span>
             <div class="flex items-center gap-1 flex-wrap">
-              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" class="h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">AQ ${formatTime(exRest.aqSec)}</button>
-              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" class="h-8 px-2 rounded-lg soft-chart2-bg text-[var(--chart-2)] text-xs font-bold cursor-pointer">REC ${formatTime(exRest.recSec)}</button>
-              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" class="h-8 px-2 rounded-lg soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">VÁL ${formatTime(exRest.valSec)}</button>
-              <button data-start-rest="20:Rest pause:VAL" type="button" class="h-8 px-2 rounded-lg soft-warning-bg text-[var(--warning)] text-xs font-bold cursor-pointer">20s RP</button>
+              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">AQ ${formatTime(exRest.aqSec)}</button>
+              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" class="h-9 px-2.5 rounded-xl soft-chart2-bg text-[var(--chart-2)] text-xs font-bold tabular-nums cursor-pointer">REC ${formatTime(exRest.recSec)}</button>
+              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" class="h-9 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold tabular-nums cursor-pointer">VÁL ${formatTime(exRest.valSec)}</button>
+              <button data-start-rest="20:Rest pause:VAL" type="button" class="h-9 px-2.5 rounded-xl soft-warning-bg text-[var(--warning)] text-xs font-bold tabular-nums cursor-pointer">20s RP</button>
             </div>
           </div>
         `;
@@ -3786,20 +3857,295 @@
         return { format: 'text', mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n'), isBinary: false };
       }
 
+      function formatCompactVol(v) {
+        const n = Math.round(toFiniteNumber(v, 0));
+        if (n >= 1000) {
+          return (n / 1000).toFixed(1).replace('.', ',') + 'k';
+        }
+        return String(n);
+      }
+
+      function computeEvolutionAnalytics(uid) {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayIso = getTodayIso();
+        const myHist = state.historyEntries
+          .filter((h) => h.userId === uid)
+          .map((h) => normalizeSnapshotEntry(h));
+
+        const byDate = {};
+        myHist.forEach((h) => {
+          if (!byDate[h.date]) byDate[h.date] = { volumeKg: 0, cardioMin: 0, sessionsCount: 0, hasStrength: false };
+          if (h.workoutId !== 'CARDIO') {
+            byDate[h.date].volumeKg += toFiniteNumber(h.volumeKg, 0);
+            byDate[h.date].hasStrength = true;
+          }
+          byDate[h.date].cardioMin += getSnapshotCardioMinutes(h);
+          byDate[h.date].sessionsCount += 1;
+        });
+
+        // Include unsaved live progress for today without double counting
+        const dayStats = computeUserStats(uid);
+        const myLog = getUserLog(uid);
+        const hasSavedStrengthToday = myHist.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO');
+        const hasSavedSoloCardioToday = myHist.some((h) => h.date === todayIso && h.workoutId === 'CARDIO');
+        const hasSavedWorkoutCardioToday = myHist.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO' && h.cardio && h.cardio.done);
+        if (!hasSavedStrengthToday && !dayStats.isCardioWorkout && dayStats.doneSets > 0) {
+          if (!byDate[todayIso]) byDate[todayIso] = { volumeKg: 0, cardioMin: 0, sessionsCount: 0, hasStrength: false };
+          byDate[todayIso].volumeKg += Math.round(dayStats.totalVolume);
+          byDate[todayIso].hasStrength = true;
+          byDate[todayIso].sessionsCount += 1;
+        }
+        const soloC = normalizeCardioState(myLog.standaloneCardio);
+        const workC = normalizeCardioState(myLog.workoutCardio);
+        const liveCardio = ((!hasSavedSoloCardioToday && soloC.done) ? soloC.minutes : 0) + ((!hasSavedWorkoutCardioToday && workC.enabledInWorkout && workC.done) ? workC.minutes : 0);
+        if (liveCardio > 0) {
+          if (!byDate[todayIso]) byDate[todayIso] = { volumeKg: 0, cardioMin: 0, sessionsCount: 0, hasStrength: false };
+          byDate[todayIso].cardioMin += liveCardio;
+          if (hasSavedStrengthToday || dayStats.doneSets === 0) byDate[todayIso].sessionsCount += 1;
+        }
+
+        const dowShort = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+        const last7Days = [];
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date(today.getTime());
+          d.setDate(d.getDate() - i);
+          const iso = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+          const info = byDate[iso] || { volumeKg: 0, cardioMin: 0, sessionsCount: 0, hasStrength: false };
+          last7Days.push({
+            iso,
+            shortDow: i === 0 ? 'Hoje' : dowShort[d.getDay()],
+            dayMonth: `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`,
+            isToday: i === 0,
+            volumeKg: Math.round(info.volumeKg),
+            cardioMin: Math.round(info.cardioMin),
+            sessionsCount: info.sessionsCount,
+            hasStrength: info.hasStrength
+          });
+        }
+
+        const last4Weeks = [];
+        for (let w = 3; w >= 0; w--) {
+          let vol = 0;
+          let cardio = 0;
+          let sess = 0;
+          let activeDays = 0;
+          for (let offset = 6; offset >= 0; offset--) {
+            const d = new Date(today.getTime());
+            d.setDate(d.getDate() - (w * 7 + offset));
+            const iso = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+            const info = byDate[iso];
+            if (info && (info.volumeKg > 0 || info.cardioMin > 0 || info.sessionsCount > 0)) {
+              vol += info.volumeKg;
+              cardio += info.cardioMin;
+              sess += info.sessionsCount;
+              activeDays += 1;
+            }
+          }
+          last4Weeks.push({
+            label: w === 0 ? 'Semana atual' : `Há ${w} sem.`,
+            volumeKg: Math.round(vol),
+            cardioMin: Math.round(cardio),
+            sessionsCount: sess,
+            activeDays
+          });
+        }
+
+        // PR Gallery from real completed sets (prefers VAL sets, falls back to any weighted set)
+        const prMap = new Map();
+        const ingestSet = (exName, muscle, wid, dateIso, s) => {
+          const w = toFiniteNumber(s && s.weight, 0);
+          const r = toFiniteNumber(s && s.reps, 0);
+          if (w <= 0 || r <= 0) return;
+          const key = String(exName || '').trim().toLowerCase();
+          if (!key) return;
+          const score = Math.round(w * r * 10) / 10;
+          const est1RM = Math.round(w * (1 + r / 30));
+          const existing = prMap.get(key) || {
+            name: String(exName || '').trim(),
+            muscle: String(muscle || 'Geral').trim() || 'Geral',
+            maxWeight: 0,
+            repsAtMaxWeight: 0,
+            maxWeightDate: dateIso,
+            maxWeightWorkoutId: wid,
+            bestScore: 0,
+            bestSetWeight: 0,
+            bestSetReps: 0,
+            est1RM: 0,
+            totalLoggedSets: 0
+          };
+          existing.totalLoggedSets += 1;
+          if (w > existing.maxWeight || (w === existing.maxWeight && r > existing.repsAtMaxWeight)) {
+            existing.maxWeight = w;
+            existing.repsAtMaxWeight = r;
+            existing.maxWeightDate = dateIso;
+            existing.maxWeightWorkoutId = wid;
+          }
+          if (score > existing.bestScore) {
+            existing.bestScore = score;
+            existing.bestSetWeight = w;
+            existing.bestSetReps = r;
+          }
+          if (est1RM > existing.est1RM) existing.est1RM = est1RM;
+          prMap.set(key, existing);
+        };
+
+        myHist.forEach((h) => {
+          if (h.workoutId === 'CARDIO') return;
+          h.exercisesSnapshot.forEach((ex) => {
+            const valSets = ex.sets.filter((s) => s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0);
+            const pool = valSets.length > 0 ? valSets : ex.sets;
+            pool.forEach((s) => ingestSet(ex.name, ex.muscle, h.workoutId, h.date, s));
+          });
+        });
+
+        const prRecords = [...prMap.values()].sort((a, b) => {
+          if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
+          return b.maxWeight - a.maxWeight;
+        });
+
+        return {
+          last7Days,
+          last4Weeks,
+          prRecords,
+          weekVolumeKg: last7Days.reduce((a, d) => a + d.volumeKg, 0),
+          weekCardioMin: last7Days.reduce((a, d) => a + d.cardioMin, 0),
+          weekActiveDays: last7Days.filter((d) => d.volumeKg > 0 || d.cardioMin > 0 || d.sessionsCount > 0).length
+        };
+      }
+
       function renderHistorico() {
         const subTabButtons = [
+          { id: 'evolucao', label: 'Evolução' },
           { id: 'calendario', label: 'Calendário' },
-          { id: 'versoes', label: 'Versões (9)' },
+          { id: 'versoes', label: 'Fichas (9)' },
           { id: 'exportar', label: 'Exportar' }
         ].map((st) => `
-          <button data-hist-sub="${st.id}" type="button" class="h-9 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          <button data-hist-sub="${st.id}" type="button" class="h-10 px-1 rounded-xl text-xs font-bold transition-colors cursor-pointer truncate ${
             state.historySubTab === st.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'
           }">${st.label}</button>
         `).join('');
 
         let inner = '';
 
-        if (state.historySubTab === 'calendario') {
+        if (state.historySubTab === 'evolucao') {
+          const uid = getEffectiveUserId();
+          const evo = computeEvolutionAnalytics(uid);
+          const maxDayVol = Math.max(1, ...evo.last7Days.map((d) => d.volumeKg));
+          const maxDayCardio = Math.max(1, ...evo.last7Days.map((d) => d.cardioMin));
+          const maxWeekVol = Math.max(1, ...evo.last4Weeks.map((w) => w.volumeKg));
+
+          const chartCols = evo.last7Days.map((d) => {
+            const hasStrength = d.volumeKg > 0;
+            const hasCardioOnly = !hasStrength && d.cardioMin > 0;
+            const barPct = hasStrength
+              ? Math.max(14, Math.round((d.volumeKg / maxDayVol) * 100))
+              : (hasCardioOnly ? Math.max(18, Math.round((d.cardioMin / maxDayCardio) * 75)) : 6);
+            const topLbl = hasStrength ? formatCompactVol(d.volumeKg) : (hasCardioOnly ? `${d.cardioMin}m` : '—');
+            const barColor = hasStrength ? 'bg-[var(--primary)]' : (hasCardioOnly ? 'bg-[var(--success)]' : 'bg-[var(--border)]');
+            return `
+              <div class="flex flex-col items-center gap-1 min-w-0">
+                <span class="text-xs font-bold tabular-nums ${hasStrength ? 'text-[var(--foreground)]' : (hasCardioOnly ? 'text-[var(--success)]' : 'text-[var(--muted-foreground)]')} leading-none">${topLbl}</span>
+                <div class="w-full h-28 flex items-end justify-center px-0.5">
+                  <div class="w-full max-w-[30px] rounded-t-lg ${barColor} transition-all duration-300" style="height: ${barPct}%" title="${d.dayMonth}: ${formatNumber(d.volumeKg)} kg • ${d.cardioMin} min cardio"></div>
+                </div>
+                <span class="text-xs ${d.isToday ? 'font-bold text-[var(--primary)]' : 'text-[var(--muted-foreground)]'} leading-none">${d.shortDow}</span>
+              </div>
+            `;
+          }).join('');
+
+          const weeksHtml = evo.last4Weeks.map((w, idx) => {
+            const pct = w.volumeKg > 0 ? Math.max(6, Math.round((w.volumeKg / maxWeekVol) * 100)) : 0;
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="${idx === 3 ? 'font-bold text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">${w.label} • ${w.activeDays}d</span>
+                  <span class="font-bold tabular-nums text-[var(--foreground)]">${formatNumber(w.volumeKg)} kg${w.cardioMin > 0 ? ` • ${w.cardioMin}m` : ''}</span>
+                </div>
+                <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden">
+                  <div class="h-full rounded-full ${idx === 3 ? 'bg-[var(--primary)]' : 'bg-[var(--chart-2)]'} transition-all duration-300" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+          const prCardsHtml = evo.prRecords.length > 0 ? evo.prRecords.map((pr) => `
+            <div class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-bold px-1.5 py-0.5 rounded pr-accent-badge">PR!</span>
+                    <span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--card)] text-[var(--muted-foreground)]">${escapeHtml(pr.maxWeightWorkoutId)}</span>
+                  </div>
+                  <p class="text-sm font-bold text-[var(--foreground)] leading-snug mt-1">${escapeHtml(pr.name)}</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(pr.muscle)} • ${escapeHtml(pr.maxWeightDate)}</p>
+                </div>
+                <div class="text-right shrink-0">
+                  <p class="text-sm font-bold tabular-nums text-[var(--primary)]">${pr.maxWeight} kg × ${pr.repsAtMaxWeight}</p>
+                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">1RM est. ${pr.est1RM} kg</p>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)] tabular-nums">
+                <span>Melhor série: <strong class="text-[var(--foreground)]">${pr.bestSetWeight}kg × ${pr.bestSetReps}</strong> (${formatNumber(pr.bestScore)} kg)</span>
+                <span>${pr.totalLoggedSets} série(s)</span>
+              </div>
+            </div>
+          `).join('') : `
+            <div class="p-4 rounded-2xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center space-y-2.5">
+              <p class="text-xs font-bold text-[var(--foreground)]">Nenhum Recorde Pessoal registrado ainda</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Finalize treinos com carga na aba <strong>Treinar</strong> para preencher automaticamente seu gráfico semanal e galeria de PRs reais.</p>
+              <button id="btn-evolucao-start-train" type="button" class="h-11 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+                Ir para Treinar →
+              </button>
+            </div>
+          `;
+
+          inner = `
+            <div class="grid grid-cols-3 gap-2">
+              <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 text-center">
+                <p class="text-xs text-[var(--muted-foreground)]">Vol. 7 Dias</p>
+                <p class="text-sm font-bold tabular-nums text-[var(--foreground)] mt-0.5">${formatNumber(evo.weekVolumeKg)} kg</p>
+              </div>
+              <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 text-center">
+                <p class="text-xs text-[var(--muted-foreground)]">Cardio 7d</p>
+                <p class="text-sm font-bold tabular-nums text-[var(--success)] mt-0.5">${evo.weekCardioMin} min</p>
+              </div>
+              <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 text-center">
+                <p class="text-xs text-[var(--muted-foreground)]">PRs Reais</p>
+                <p class="text-sm font-bold tabular-nums text-[var(--primary)] mt-0.5">${evo.prRecords.length}</p>
+              </div>
+            </div>
+
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 class="text-base font-bold text-[var(--foreground)]">Volume Semanal (7 Dias)</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">${evo.weekActiveDays}/7 dias ativos • Força (crimson) e só cardio (verde)</p>
+                </div>
+              </div>
+              <div class="grid grid-cols-7 gap-1 pt-2">${chartCols}</div>
+            </section>
+
+            <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
+              <div>
+                <h3 class="text-sm font-bold text-[var(--foreground)]">Progressão das Últimas 4 Semanas</h3>
+                <p class="text-xs text-[var(--muted-foreground)]">Volume total levantado, dias ativos e cardio por semana</p>
+              </div>
+              <div class="space-y-2.5">${weeksHtml}</div>
+            </section>
+
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-bold text-[var(--foreground)]">Galeria de Recordes Pessoais (PRs)</h3>
+                  <p class="text-xs text-[var(--muted-foreground)]">Maior carga, melhor série e 1RM estimado (Epley)</p>
+                </div>
+                <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)] tabular-nums">${evo.prRecords.length}</span>
+              </div>
+              <div class="space-y-2">${prCardsHtml}</div>
+            </section>
+          `;
+        } else if (state.historySubTab === 'calendario') {
           const monthNames = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
           const y = state.calendarYear;
           const m = state.calendarMonth;
@@ -4079,7 +4425,7 @@
         }
 
         return `
-          <div class="grid grid-cols-3 gap-2 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-1.5">${subTabButtons}</div>
+          <div class="grid grid-cols-4 gap-1.5 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-1.5">${subTabButtons}</div>
           ${inner}
         `;
       }
@@ -4340,6 +4686,86 @@
                 </div>
               ` : ''}
             </section>
+
+            <!-- Master-Only Weekly Consistency Leaderboard (Últimos 7 Dias) -->
+            ${(() => {
+              const weekStartIso = getWeekStartIso();
+              const ranked = cloudUsers.map((u) => {
+                const activeSet = new Set();
+                let weekSessions = 0;
+                let weekVolumeKg = 0;
+                let weekCardioMin = 0;
+                u.snapshotsList.forEach((s) => {
+                  if (s.date >= weekStartIso && s.date <= todayIso) {
+                    activeSet.add(s.date);
+                    weekSessions += 1;
+                    if (s.workoutId !== 'CARDIO') weekVolumeKg += toFiniteNumber(s.volumeKg, 0);
+                    weekCardioMin += getSnapshotCardioMinutes(s);
+                  }
+                });
+                const hasTodaySnap = activeSet.has(todayIso);
+                if (!hasTodaySnap && u.liveStatus && u.liveStatus.date === todayIso && (u.liveStatus.doneSets > 0 || u.liveStatus.cardioDone || u.liveStatus.finishedToday)) {
+                  activeSet.add(todayIso);
+                  weekSessions += 1;
+                  if (u.liveStatus.workoutId !== 'CARDIO') weekVolumeKg += toFiniteNumber(u.liveStatus.volumeKg, 0);
+                  if (u.liveStatus.cardioDone) weekCardioMin += toFiniteNumber(u.liveStatus.cardioMinutes, 0);
+                }
+                const weekActiveDays = activeSet.size;
+                return {
+                  uid: u.uid,
+                  name: u.name,
+                  isMaster: u.isMaster,
+                  weekActiveDays,
+                  weekSessions,
+                  weekVolumeKg: Math.round(weekVolumeKg),
+                  weekCardioMin: Math.round(weekCardioMin),
+                  consistencyPct: Math.min(100, Math.round((weekActiveDays / 7) * 100))
+                };
+              }).sort((a, b) => {
+                if (b.weekActiveDays !== a.weekActiveDays) return b.weekActiveDays - a.weekActiveDays;
+                if (b.weekSessions !== a.weekSessions) return b.weekSessions - a.weekSessions;
+                return b.weekVolumeKg - a.weekVolumeKg;
+              });
+
+              return `
+                <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
+                  <div>
+                    <h3 class="text-sm font-bold text-[var(--foreground)]">Placar Semanal de Consistência</h3>
+                    <p class="text-xs text-[var(--muted-foreground)]">Últimos 7 dias • Dias ativos, sessões, volume e cardio • Exclusivo Master</p>
+                  </div>
+                  ${ranked.length > 0 ? `
+                    <div class="space-y-2.5">
+                      ${ranked.map((r, idx) => `
+                        <div class="p-2.5 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1.5">
+                          <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                              <span class="w-7 h-7 rounded-lg ${idx === 0 && r.weekActiveDays > 0 ? 'soft-primary-bg text-[var(--primary)] border soft-primary-border' : 'bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--border)]'} text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">${idx + 1}º</span>
+                              <div class="min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                  <span class="text-xs font-bold text-[var(--foreground)] truncate">${escapeHtml(r.name)}</span>
+                                  ${r.isMaster ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded soft-primary-bg text-[var(--primary)]">Isento</span>' : ''}
+                                </div>
+                                <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${r.weekActiveDays}/7 dias • ${formatNumber(r.weekVolumeKg)} kg${r.weekCardioMin > 0 ? ` • ${r.weekCardioMin}m cardio` : ''}</p>
+                              </div>
+                            </div>
+                            <button data-cloud-inspect="${escapeHtml(r.uid)}" type="button" class="h-9 px-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] shrink-0 cursor-pointer">
+                              Ver
+                            </button>
+                          </div>
+                          <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                            <div class="h-full rounded-full ${r.consistencyPct >= 57 ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${r.consistencyPct}%"></div>
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : `
+                    <div class="p-3 rounded-xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center">
+                      <p class="text-xs text-[var(--muted-foreground)]">O placar semanal será preenchido automaticamente conforme os atletas entrarem e salvarem treinos na nuvem.</p>
+                    </div>
+                  `}
+                </section>
+              `;
+            })()}
           ` : `
             <section class="bg-[var(--card)] border border-dashed border-[var(--border)] rounded-2xl p-4 text-center space-y-1">
               <p class="text-xs font-bold">Monitoramento de Atletas na Nuvem pausado pelo Master</p>
@@ -6044,6 +6470,7 @@
 
           document.querySelectorAll('[data-copy-prev]').forEach((btn) => {
             btn.onclick = () => {
+              triggerHaptic(12);
               const idx = Number(btn.dataset.copyPrev);
               const s = ex.sets[idx];
               const hist = getRealExerciseHistory(ex.name);
@@ -6070,6 +6497,7 @@
 
           document.querySelectorAll('[data-adj-weight]').forEach((btn) => {
             btn.onclick = () => {
+              triggerHaptic(12);
               const [i, d] = btn.dataset.adjWeight.split(':');
               const s = ex.sets[Number(i)];
               s.weight = Math.max(0, Math.round((s.weight + Number(d) * state.weightStep) * 10) / 10);
@@ -6080,6 +6508,7 @@
 
           document.querySelectorAll('[data-adj-reps]').forEach((btn) => {
             btn.onclick = () => {
+              triggerHaptic(12);
               const [i, d] = btn.dataset.adjReps.split(':');
               const s = ex.sets[Number(i)];
               s.reps = Math.max(1, s.reps + Number(d));
@@ -6102,8 +6531,12 @@
               s.done = !s.done;
               if (s.done) {
                 if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
+                const hitPR = isSetPR(ex, s);
+                triggerHaptic(hitPR ? [35, 45, 70] : 25);
                 const timerMsg = startRestTimerForSet(ex, s, sIdx);
-                showToast(isSetPR(ex, s) ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`);
+                showToast(hitPR ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`);
+              } else {
+                triggerHaptic(12);
               }
               saveActiveSession();
               broadcastBetaSync(s.done ? 'set_done' : 'set_undo');
@@ -6303,6 +6736,7 @@
         else if (state.activeTab === 'historico') mainEl.innerHTML = renderHistorico();
         else mainEl.innerHTML = renderAdmin();
         bindEvents();
+        updateGlobalRestDock();
       }
 
       sheetBackdrop.addEventListener('click', (e) => {
