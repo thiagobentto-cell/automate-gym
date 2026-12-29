@@ -24,6 +24,13 @@ Por padrão inicia na porta `4173` (`PORT` configurável via variável de ambien
 - `POST /api/room/:code/sync` — transmite progresso em tempo real aos demais membros.
 - `GET /api/room/:code/events` — stream SSE de atualização ao vivo.
 
-## Publicação Externa
+## Publicação Externa (GitHub Pages)
 
-Repositório Git pronto para publicar em **Render**, **Railway**, **Fly.io** ou **GitHub Pages** (modo estático client-side com `BroadcastChannel` e `localStorage`).
+Link público ativo para testes em campo:
+- **Principal**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k`
+- **Vaga 1/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=1`
+- **Vaga 2/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=2`
+- **Vaga 3/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=3`
+- **Vaga 4/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=4`
+
+Repositório Git pronto para publicar também o servidor tempo real `server.js` em **Render**, **Railway** ou **Fly.io** (no GitHub Pages o app opera em modo estático client-side com `BroadcastChannel` e `localStorage`, sem erros de rede).
