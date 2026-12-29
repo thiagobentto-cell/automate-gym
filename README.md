@@ -8,6 +8,7 @@ Aplicativo oficial **Automate Gym** (criado pela **Automate Team**) com base ofi
 - **Base Limpa (Sem Dados Fictícios)**: Zero atletas, feeds, cargas ou históricos pré-preenchidos; todos os registros, `"Ant:"`, `"PR!"` e calendário usam exclusivamente dados e datas reais do dispositivo.
 - **Usuários Ilimitados (Conta Master Isenta)**: Sem trava de número máximo de usuários simultâneos tanto no app quanto em `server.js`.
 - **Compartilhamento Exclusivo Master**: O botão **Compartilhar** e a seção **Grupos ao Vivo** ficam completamente ocultos para usuários comuns e são liberados apenas após desbloqueio da **Conta Master** na aba `Admin` com PIN (`9890`, alterável nas configurações Master).
+- **Módulo de Cardio (Dia Só de Cardio ou Integrado)**: Seletor para **Dia Só de Cardio** ou **Cardio dentro do Treino**, escolha da máquina (`Esteira`, `Caminhada livre`, `Elíptico`, `Bicicleta`, `Escada`, `Remo`, `Outro`), tempo total em minutos, marcação de concluído e contabilização completa no Dashboard, Calendário e Exportação.
 
 ## Link Público Oficial
 

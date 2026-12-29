@@ -222,6 +222,46 @@
         drop_set:   { code: 'drop_set',   label: 'Drop set',     hint: 'Reduza carga imediatamente sem pausa ao falhar.' }
       };
 
+      const CARDIO_MACHINES = [
+        { id: 'esteira',         label: 'Esteira' },
+        { id: 'caminhada_livre', label: 'Caminhada livre' },
+        { id: 'eliptico',        label: 'Elíptico' },
+        { id: 'bicicleta',       label: 'Bicicleta' },
+        { id: 'escada',          label: 'Escada' },
+        { id: 'remo',            label: 'Remo' },
+        { id: 'outro',           label: 'Outro' }
+      ];
+
+      function createDefaultCardioState() {
+        return {
+          enabledInWorkout: false,
+          machine: 'esteira',
+          customMachine: '',
+          minutes: 30,
+          done: false
+        };
+      }
+
+      function normalizeCardioState(raw) {
+        const src = (raw && typeof raw === 'object') ? raw : {};
+        const validMachine = CARDIO_MACHINES.some((m) => m.id === src.machine) ? src.machine : 'esteira';
+        return {
+          enabledInWorkout: Boolean(src.enabledInWorkout),
+          machine: validMachine,
+          customMachine: typeof src.customMachine === 'string' ? src.customMachine.trim().slice(0, 40) : '',
+          minutes: Math.min(360, Math.max(1, Math.round(toFiniteNumber(src.minutes, 30)))),
+          done: Boolean(src.done)
+        };
+      }
+
+      function getCardioMachineLabel(machineId, customName) {
+        if (machineId === 'outro') {
+          return (typeof customName === 'string' && customName.trim()) ? customName.trim() : 'Outro cardio';
+        }
+        const found = CARDIO_MACHINES.find((m) => m.id === machineId);
+        return found ? found.label : 'Esteira';
+      }
+
       const SURFACE_THEMES = {
         dark: {
           label: 'Modo Escuro (Padrão)', desc: 'Preto fosco oficial #0F0F10 • economia e conforto', isDark: true,
@@ -505,6 +545,11 @@
           exercises: []
         };
 
+        workoutsMap.CARDIO = {
+          appliedVersion: 1,
+          exercises: []
+        };
+
         return {
           activeBlock: CANONICAL_WORKOUTS[defaultWorkoutId].block,
           activeWorkoutId: defaultWorkoutId,
@@ -512,6 +557,8 @@
           clockSeconds: 0,
           clockRunning: false,
           finishedToday: false,
+          standaloneCardio: createDefaultCardioState(),
+          workoutCardio: createDefaultCardioState(),
           workouts: workoutsMap
         };
       }
@@ -580,8 +627,12 @@
         },
         workouts: CANONICAL_WORKOUTS,
         customWorkoutMeta: {
-          id: 'CUSTOM', shortLabel: 'PERS.', name: 'Treino Personalizado', block: 'custom', blockLabel: 'Personalizado',
-          defaultRuleLabel: 'Seleção personalizada da base oficial', version: 1
+          id: 'CUSTOM', shortLabel: 'LIVRE', name: 'Treino Livre / Personalizado', block: 'custom', blockLabel: 'Treino Livre',
+          defaultRuleLabel: 'Seleção livre da base oficial', version: 1
+        },
+        cardioWorkoutMeta: {
+          id: 'CARDIO', shortLabel: 'CARDIO', name: 'Dia Só de Cardio', block: 'cardio', blockLabel: 'Cardio',
+          defaultRuleLabel: 'Máquina de cardio + tempo total', version: 1
         },
         userLogs: {
           me: createUserSessionState('TR-06')
@@ -640,6 +691,7 @@
 
       function getWorkoutMeta(wid) {
         if (wid === 'CUSTOM') return state.customWorkoutMeta;
+        if (wid === 'CARDIO') return state.cardioWorkoutMeta;
         return state.workouts[wid] || state.workouts['TR-06'];
       }
 
@@ -842,31 +894,46 @@
         const targetRepsTotal = allSets.length > 0 ? repEval.doneTargetReps : Math.max(0, Math.round(toFiniteNumber(src.targetRepsTotal, 0)));
         const actualRepsTotal = allSets.length > 0 ? repEval.actualReps : Math.max(0, Math.round(toFiniteNumber(src.actualRepsTotal, 0)));
         const plannedTargetRepsTotal = Math.max(targetRepsTotal, Math.round(toFiniteNumber(src.plannedTargetRepsTotal, targetRepsTotal)));
-        const durationMin = Math.max(1, Math.round(toFiniteNumber(src.durationMin, Math.round(toFiniteNumber(src.durationSec, 60) / 60))));
-        const durationSec = Math.max(60, Math.round(toFiniteNumber(src.durationSec, durationMin * 60)));
-        const volumeKg = Math.max(0, Math.round(toFiniteNumber(src.volumeKg, computedVol)));
+        let cardioSnap = null;
+        if (src.cardio && typeof src.cardio === 'object' && src.cardio.done) {
+          const cMachine = CARDIO_MACHINES.some((m) => m.id === src.cardio.machine) ? src.cardio.machine : 'esteira';
+          const cCustom = typeof src.cardio.customMachine === 'string' ? src.cardio.customMachine.trim().slice(0, 40) : '';
+          const cMin = Math.min(360, Math.max(1, Math.round(toFiniteNumber(src.cardio.minutes, 30))));
+          const cLabel = (typeof src.cardio.machineLabel === 'string' && src.cardio.machineLabel.trim())
+            ? src.cardio.machineLabel.trim()
+            : getCardioMachineLabel(cMachine, cCustom);
+          cardioSnap = { machine: cMachine, customMachine: cCustom, machineLabel: cLabel, minutes: cMin, done: true };
+        }
+
+        const finalPlannedSets = workoutId === 'CARDIO' ? 0 : plannedSetsTotal;
+        const finalCompletedSets = workoutId === 'CARDIO' ? 0 : completedSetsTotal;
+        const rawDurMin = Math.max(1, Math.round(toFiniteNumber(src.durationMin, Math.round(toFiniteNumber(src.durationSec, 60) / 60))));
+        const durationMin = (workoutId === 'CARDIO' && cardioSnap) ? cardioSnap.minutes : rawDurMin;
+        const durationSec = Math.max(60, durationMin * 60);
+        const volumeKg = workoutId === 'CARDIO' ? 0 : Math.max(0, Math.round(toFiniteNumber(src.volumeKg, computedVol)));
 
         const normalized = {
           id: (typeof src.id === 'string' && src.id.trim()) ? src.id.trim() : ('h-' + Date.now() + '-' + Math.floor(Math.random() * 1000)),
           date: dateStr,
           userId: (typeof src.userId === 'string' && src.userId.trim()) ? src.userId.trim() : 'me',
-          userName: (typeof src.userName === 'string' && src.userName.trim()) ? src.userName.trim() : 'Você (Thiago B.)',
+          userName: (typeof src.userName === 'string' && src.userName.trim()) ? src.userName.trim() : 'Atleta',
           workoutId,
           workoutName: (typeof src.workoutName === 'string' && src.workoutName.trim()) ? src.workoutName.trim() : fallbackMeta.name,
           version: Math.max(1, Math.round(toFiniteNumber(src.version, fallbackMeta.version || 1))),
           durationSec,
           durationMin,
           volumeKg,
-          plannedSetsTotal,
-          completedSetsTotal,
-          plannedTargetRepsTotal,
-          targetRepsTotal,
-          actualRepsTotal,
-          repMinTotal: allSets.length > 0 ? repEval.doneMinReps : Math.max(0, Math.round(toFiniteNumber(src.repMinTotal, 0))),
-          repMaxTotal: allSets.length > 0 ? repEval.doneMaxReps : Math.max(0, Math.round(toFiniteNumber(src.repMaxTotal, 0))),
-          setsAbove: allSets.length > 0 ? repEval.setsAbove : 0,
-          setsMet: allSets.length > 0 ? repEval.setsMet : 0,
-          setsBelow: allSets.length > 0 ? repEval.setsBelow : 0,
+          plannedSetsTotal: finalPlannedSets,
+          completedSetsTotal: finalCompletedSets,
+          plannedTargetRepsTotal: workoutId === 'CARDIO' ? 0 : plannedTargetRepsTotal,
+          targetRepsTotal: workoutId === 'CARDIO' ? 0 : targetRepsTotal,
+          actualRepsTotal: workoutId === 'CARDIO' ? 0 : actualRepsTotal,
+          repMinTotal: (workoutId !== 'CARDIO' && allSets.length > 0) ? repEval.doneMinReps : (workoutId === 'CARDIO' ? 0 : Math.max(0, Math.round(toFiniteNumber(src.repMinTotal, 0)))),
+          repMaxTotal: (workoutId !== 'CARDIO' && allSets.length > 0) ? repEval.doneMaxReps : (workoutId === 'CARDIO' ? 0 : Math.max(0, Math.round(toFiniteNumber(src.repMaxTotal, 0)))),
+          setsAbove: (workoutId !== 'CARDIO' && allSets.length > 0) ? repEval.setsAbove : 0,
+          setsMet: (workoutId !== 'CARDIO' && allSets.length > 0) ? repEval.setsMet : 0,
+          setsBelow: (workoutId !== 'CARDIO' && allSets.length > 0) ? repEval.setsBelow : 0,
+          cardio: cardioSnap,
           savedAt: (typeof src.savedAt === 'string' && src.savedAt.trim()) ? src.savedAt.trim() : `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}/${dateStr.slice(0, 4)}`,
           notes: (typeof src.notes === 'string') ? src.notes.trim() : '',
           exercisesSnapshot
@@ -978,15 +1045,29 @@
         return (state.athleteProfile && state.athleteProfile.name && state.athleteProfile.name.trim()) ? state.athleteProfile.name.trim() : 'Atleta';
       }
 
+      function getCardioBucket(log, isStandalone) {
+        if (!log) return createDefaultCardioState();
+        if (isStandalone) {
+          if (!log.standaloneCardio) log.standaloneCardio = createDefaultCardioState();
+          return log.standaloneCardio;
+        }
+        if (!log.workoutCardio) log.workoutCardio = createDefaultCardioState();
+        return log.workoutCardio;
+      }
+
       function saveActiveSession() {
         const myLog = state.userLogs.me;
         if (!myLog) return;
         safeWriteStorage(STORAGE_KEYS.activeSession, {
+          sessionDate: getTodayIso(),
           activeBlock: myLog.activeBlock,
           activeWorkoutId: myLog.activeWorkoutId,
           selectedExerciseIdx: myLog.selectedExerciseIdx,
           clockSeconds: myLog.clockSeconds,
           finishedToday: myLog.finishedToday,
+          standaloneCardio: normalizeCardioState(myLog.standaloneCardio),
+          workoutCardio: normalizeCardioState(myLog.workoutCardio),
+          customExercises: (myLog.workouts && myLog.workouts.CUSTOM && Array.isArray(myLog.workouts.CUSTOM.exercises)) ? myLog.workouts.CUSTOM.exercises : [],
           workouts: myLog.workouts
         });
       }
@@ -1111,17 +1192,28 @@
         }
 
         const savedSession = safeReadStorage(STORAGE_KEYS.activeSession);
-        if (savedSession && typeof savedSession === 'object' && savedSession.workouts && state.userLogs.me) {
-          state.userLogs.me.activeBlock = savedSession.activeBlock || state.userLogs.me.activeBlock;
-          state.userLogs.me.activeWorkoutId = savedSession.activeWorkoutId || state.userLogs.me.activeWorkoutId;
-          state.userLogs.me.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(savedSession.selectedExerciseIdx, 0)));
-          state.userLogs.me.clockSeconds = Math.max(0, Math.round(toFiniteNumber(savedSession.clockSeconds, 0)));
-          state.userLogs.me.finishedToday = Boolean(savedSession.finishedToday);
-          Object.keys(savedSession.workouts).forEach((wid) => {
-            if (state.userLogs.me.workouts[wid] && savedSession.workouts[wid] && Array.isArray(savedSession.workouts[wid].exercises)) {
-              state.userLogs.me.workouts[wid] = savedSession.workouts[wid];
-            }
-          });
+        if (savedSession && typeof savedSession === 'object' && state.userLogs.me) {
+          if (Array.isArray(savedSession.customExercises) && state.userLogs.me.workouts.CUSTOM) {
+            state.userLogs.me.workouts.CUSTOM.exercises = savedSession.customExercises.map((ex) => ({
+              ...ex,
+              sets: Array.isArray(ex.sets) ? ex.sets.map((s) => ({ ...s, done: false })) : []
+            }));
+          }
+          const isSameDay = !savedSession.sessionDate || savedSession.sessionDate === getTodayIso();
+          if (isSameDay && savedSession.workouts) {
+            state.userLogs.me.activeBlock = savedSession.activeBlock || state.userLogs.me.activeBlock;
+            state.userLogs.me.activeWorkoutId = savedSession.activeWorkoutId || state.userLogs.me.activeWorkoutId;
+            state.userLogs.me.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(savedSession.selectedExerciseIdx, 0)));
+            state.userLogs.me.clockSeconds = Math.max(0, Math.round(toFiniteNumber(savedSession.clockSeconds, 0)));
+            state.userLogs.me.finishedToday = Boolean(savedSession.finishedToday);
+            if (savedSession.standaloneCardio) state.userLogs.me.standaloneCardio = normalizeCardioState(savedSession.standaloneCardio);
+            if (savedSession.workoutCardio) state.userLogs.me.workoutCardio = normalizeCardioState(savedSession.workoutCardio);
+            Object.keys(savedSession.workouts).forEach((wid) => {
+              if (state.userLogs.me.workouts[wid] && savedSession.workouts[wid] && Array.isArray(savedSession.workouts[wid].exercises)) {
+                state.userLogs.me.workouts[wid] = savedSession.workouts[wid];
+              }
+            });
+          }
         }
       }
 
@@ -1135,6 +1227,10 @@
           state.homeSelectedChoice = 'custom';
           state.homeCustomSubChoice = wid;
           state.homeLoadedWorkoutId = wid;
+        } else if (wid === 'CARDIO') {
+          state.homeSelectedChoice = 'CARDIO';
+          state.homeCustomSubChoice = '';
+          state.homeLoadedWorkoutId = 'CARDIO';
         }
       }
 
@@ -1205,27 +1301,39 @@
 
       function computeUserStats(userId, overrideWid) {
         const { log, workoutMeta, userWorkoutData } = getActiveWorkoutContext(userId, overrideWid);
+        const isCardioWorkout = workoutMeta.id === 'CARDIO';
+        const cardio = getCardioBucket(log, isCardioWorkout);
         let totalSets = 0;
         let doneSets = 0;
         let totalVolume = 0;
         const phaseCounts = { AQ: 0, REC: 0, VAL: 0 };
         const allSets = [];
 
-        userWorkoutData.exercises.forEach((ex) => {
-          ex.sets.forEach((s) => {
-            totalSets += 1;
-            allSets.push(s);
-            if (s.done) {
-              doneSets += 1;
-              totalVolume += toFiniteNumber(s.weight, 0) * toFiniteNumber(s.reps, 0);
-              if (phaseCounts[s.phase] !== undefined) phaseCounts[s.phase] += 1;
-            }
+        if (!isCardioWorkout && userWorkoutData && Array.isArray(userWorkoutData.exercises)) {
+          userWorkoutData.exercises.forEach((ex) => {
+            ex.sets.forEach((s) => {
+              totalSets += 1;
+              allSets.push(s);
+              if (s.done) {
+                doneSets += 1;
+                totalVolume += toFiniteNumber(s.weight, 0) * toFiniteNumber(s.reps, 0);
+                if (phaseCounts[s.phase] !== undefined) phaseCounts[s.phase] += 1;
+              }
+            });
           });
-        });
+        }
 
-        const pct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
+        const pct = isCardioWorkout
+          ? (cardio.done ? 100 : 0)
+          : (totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0);
         const repSummary = evaluateSetListReps(allSets, false);
-        return { totalSets, doneSets, totalVolume, pct, phaseCounts, repSummary, workoutMeta, log, userWorkoutData };
+        const cardioActive = isCardioWorkout || cardio.enabledInWorkout || cardio.done;
+        const cardioMinutesDone = (cardioActive && cardio.done) ? Math.max(1, Math.round(toFiniteNumber(cardio.minutes, 30))) : 0;
+        return {
+          totalSets, doneSets, totalVolume, pct, phaseCounts, repSummary,
+          workoutMeta, log, userWorkoutData: userWorkoutData || { appliedVersion: 1, exercises: [] },
+          cardio, isCardioWorkout, cardioActive, cardioMinutesDone
+        };
       }
 
       function getRealExerciseHistory(exName) {
@@ -1421,133 +1529,390 @@
         }
       }, 1000);
 
+      // -------------------- PAINEL DE CARDIO COMPARTILHADO (DIA SÓ DE CARDIO OU DENTRO DE UM TREINO) --------------------
+      function getSnapshotCardioMinutes(h) {
+        return (h && h.cardio && h.cardio.done) ? Math.max(0, Math.round(toFiniteNumber(h.cardio.minutes, 0))) : 0;
+      }
+
+      function renderCardioPanelHtml(log, isStandalone) {
+        const cardio = normalizeCardioState(getCardioBucket(log, isStandalone));
+        const machineLabel = getCardioMachineLabel(cardio.machine, cardio.customMachine);
+
+        if (!isStandalone && !cardio.enabledInWorkout) {
+          return `
+            <section class="bg-[var(--card)] border border-dashed border-[var(--border)] rounded-2xl p-3.5 flex items-center justify-between gap-2.5">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-[var(--foreground)]">Cardio no Treino (Opcional)</p>
+                <p class="text-xs text-[var(--muted-foreground)]">Inclua esteira, caminhada livre, elíptico e o tempo total neste dia.</p>
+              </div>
+              <button data-cardio-enable="1" type="button" class="shrink-0 h-9 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">+ Incluir Cardio</button>
+            </section>
+          `;
+        }
+
+        const machinePills = CARDIO_MACHINES.map((m) => {
+          const active = cardio.machine === m.id;
+          return `
+            <button data-cardio-machine="${m.id}" type="button" class="h-9 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
+                : 'bg-[var(--content)] border-[var(--border)] text-[var(--foreground)]'
+            }">${m.label}</button>
+          `;
+        }).join('');
+
+        const presetMins = [15, 20, 30, 45, 60].map((m) => `
+          <button data-cardio-set-min="${m}" type="button" class="h-8 px-2.5 rounded-lg text-xs font-bold tabular-nums border cursor-pointer ${
+            cardio.minutes === m
+              ? 'soft-primary-bg text-[var(--primary)] soft-primary-border'
+              : 'bg-[var(--content)] border-[var(--border)] text-[var(--muted-foreground)]'
+          }">${m} min</button>
+        `).join('');
+
+        return `
+          <section class="bg-[var(--card)] circuit-card border ${cardio.done ? 'soft-success-border border-2' : 'border-[var(--border)]'} rounded-2xl p-4 space-y-3 shadow-sm animate-pop">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md ${cardio.done ? 'soft-success-bg text-[var(--success)]' : 'soft-primary-bg text-[var(--primary)]'} mb-1">
+                  ${isStandalone ? 'CARDIO • Dia Só de Cardio' : 'Cardio Contabilizado no Treino'}
+                </span>
+                <h3 class="text-sm font-bold text-[var(--foreground)]">${cardio.done ? `✓ ${escapeHtml(machineLabel)} • ${cardio.minutes} min` : 'Configurar Cardio'}</h3>
+              </div>
+              ${!isStandalone ? '<button data-cardio-enable="0" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--error)] cursor-pointer">Remover</button>' : ''}
+            </div>
+
+            <div class="space-y-1.5">
+              <span class="block text-xs font-semibold text-[var(--muted-foreground)]">Máquina / Modalidade de Cardio</span>
+              <div class="flex flex-wrap gap-1.5">${machinePills}</div>
+              ${cardio.machine === 'outro' ? `
+                <input data-cardio-custom-input type="text" value="${escapeHtml(cardio.customMachine)}" placeholder="Qual equipamento/atividade? (ex.: Spinning, Corrida)" class="w-full h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] mt-1.5" />
+              ` : ''}
+            </div>
+
+            <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <label for="cardio-min-input" class="text-xs font-semibold text-[var(--muted-foreground)]">Tempo de Cardio Total (min)</label>
+                <span class="text-xs font-bold text-[var(--primary)] tabular-nums">${formatTime(cardio.minutes * 60)}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button data-cardio-delta="-5" type="button" class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">−5m</button>
+                <div class="flex-1 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-center gap-1 px-2">
+                  <input id="cardio-min-input" data-cardio-min-input type="number" inputmode="numeric" min="1" max="360" value="${cardio.minutes}" class="w-16 bg-transparent text-center text-base font-bold tabular-nums text-[var(--foreground)] outline-none" />
+                  <span class="text-xs font-semibold text-[var(--muted-foreground)]">min</span>
+                </div>
+                <button data-cardio-delta="5" type="button" class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">+5m</button>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">${presetMins}</div>
+            </div>
+
+            <button data-cardio-toggle-done type="button" class="w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer ${
+              cardio.done
+                ? 'soft-success-bg text-[var(--success)] border-2 soft-success-border'
+                : 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+            }">
+              <span data-cardio-done-label>${cardio.done ? `✓ Cardio Concluído (${escapeHtml(machineLabel)} • ${cardio.minutes} min)` : `✓ Concluir Cardio (${escapeHtml(machineLabel)} • ${cardio.minutes} min)`}</span>
+            </button>
+
+            ${isStandalone ? `
+              <button data-cardio-save-history type="button" class="w-full h-11 rounded-xl ${cardio.done ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]'} text-xs font-bold cursor-pointer">
+                Finalizar & Salvar Cardio no Histórico ✓
+              </button>
+            ` : ''}
+          </section>
+        `;
+      }
+
+      function bindCardioEvents(uid, isStandalone) {
+        const log = getUserLog(uid);
+        if (!log) return;
+        const cObj = getCardioBucket(log, isStandalone);
+
+        const syncLiveDoneButtonText = () => {
+          const lbl = document.querySelector('[data-cardio-done-label]');
+          if (!lbl) return;
+          const mLabel = getCardioMachineLabel(cObj.machine, cObj.customMachine);
+          lbl.textContent = cObj.done
+            ? `✓ Cardio Concluído (${mLabel} • ${cObj.minutes} min)`
+            : `✓ Concluir Cardio (${mLabel} • ${cObj.minutes} min)`;
+        };
+
+        document.querySelectorAll('[data-cardio-enable]').forEach((btn) => {
+          btn.onclick = () => {
+            const enable = btn.dataset.cardioEnable === '1';
+            cObj.enabledInWorkout = enable;
+            if (!enable) cObj.done = false;
+            saveActiveSession();
+            render();
+            showToast(enable ? 'Cardio adicionado a este treino!' : 'Cardio removido deste treino.');
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-machine]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.machine = btn.dataset.cardioMachine;
+            if (!isStandalone) cObj.enabledInWorkout = true;
+            saveActiveSession();
+            render();
+          };
+        });
+
+        const customInput = document.querySelector('[data-cardio-custom-input]');
+        if (customInput) {
+          customInput.oninput = (e) => {
+            cObj.customMachine = String(e.target.value || '').slice(0, 40);
+            saveActiveSession();
+            syncLiveDoneButtonText();
+          };
+          customInput.onchange = () => render();
+        }
+
+        document.querySelectorAll('[data-cardio-delta]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.minutes = Math.min(360, Math.max(1, Math.round(toFiniteNumber(cObj.minutes, 30)) + Number(btn.dataset.cardioDelta)));
+            saveActiveSession();
+            render();
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-set-min]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.minutes = Math.min(360, Math.max(1, Number(btn.dataset.cardioSetMin)));
+            saveActiveSession();
+            render();
+          };
+        });
+
+        const minInput = document.querySelector('[data-cardio-min-input]');
+        if (minInput) {
+          minInput.oninput = (e) => {
+            const parsed = parseInt(e.target.value, 10);
+            if (Number.isFinite(parsed) && parsed >= 1) {
+              cObj.minutes = Math.min(360, Math.max(1, parsed));
+              saveActiveSession();
+              syncLiveDoneButtonText();
+            }
+          };
+          minInput.onchange = (e) => {
+            const parsed = parseInt(e.target.value, 10);
+            cObj.minutes = Math.min(360, Math.max(1, Number.isFinite(parsed) ? parsed : 30));
+            saveActiveSession();
+            render();
+          };
+        }
+
+        document.querySelectorAll('[data-cardio-toggle-done]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.done = !cObj.done;
+            if (!isStandalone) cObj.enabledInWorkout = true;
+            saveActiveSession();
+            broadcastBetaSync(cObj.done ? 'cardio_done' : 'cardio_undo');
+            render();
+            const mLabel = getCardioMachineLabel(cObj.machine, cObj.customMachine);
+            showToast(cObj.done ? `✓ Cardio concluído: ${mLabel} (${cObj.minutes} min)!` : 'Cardio reaberto para edição.');
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-save-history]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.done = true;
+            saveActiveSession();
+            openFinishWorkoutSheet('CARDIO');
+          };
+        });
+      }
+
       // -------------------- TAB 1: DASHBOARD AO VIVO (SEM GRUPOS AO VIVO, COM FILTRO TEMPORAL + CARGA SOB DEMANDA) --------------------
       function renderDashboard() {
         const uid = getEffectiveUserId();
         const loadedWid = state.homeLoadedWorkoutId;
         const hasLoaded = Boolean(loadedWid);
+        const isCardioLoaded = loadedWid === 'CARDIO';
         const dayStats = hasLoaded ? computeUserStats(uid, loadedWid) : null;
+        const userLog = getUserLog(uid);
+        const standaloneCardio = normalizeCardioState(userLog.standaloneCardio);
+        const workoutCardio = normalizeCardioState(userLog.workoutCardio);
+        const userCardio = isCardioLoaded ? standaloneCardio : workoutCardio;
+        const cardioMachineLabel = getCardioMachineLabel(userCardio.machine, userCardio.customMachine);
 
         // Compute period metrics based on homeTimeFilter ('day' | 'week' | 'month')
         const myHistory = state.historyEntries
           .filter((h) => h.userId === uid)
           .map((h) => normalizeSnapshotEntry(h));
         const todayIso = getTodayIso();
-        const hasSavedToday = myHistory.some((h) => h.date === todayIso);
-        const liveExtraVol = (!hasSavedToday && dayStats) ? dayStats.totalVolume : 0;
-        const liveExtraSets = (!hasSavedToday && dayStats) ? dayStats.doneSets : 0;
-        const liveExtraMin = (!hasSavedToday && dayStats) ? Math.floor(dayStats.log.clockSeconds / 60) : 0;
-        const liveExtraTargetReps = (!hasSavedToday && dayStats) ? dayStats.repSummary.doneTargetReps : 0;
-        const liveExtraActualReps = (!hasSavedToday && dayStats) ? dayStats.repSummary.actualReps : 0;
-        const liveExtraMinReps = (!hasSavedToday && dayStats) ? dayStats.repSummary.doneMinReps : 0;
+        const hasSavedStrengthToday = myHistory.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO');
+        const hasSavedSoloCardioToday = myHistory.some((h) => h.date === todayIso && h.workoutId === 'CARDIO');
+        const hasSavedWorkoutCardioToday = myHistory.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO' && h.cardio && h.cardio.done);
+        const hasSavedCardioToday = isCardioLoaded ? hasSavedSoloCardioToday : hasSavedWorkoutCardioToday;
+
+        const liveExtraVol = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? dayStats.totalVolume : 0;
+        const liveExtraSets = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? dayStats.doneSets : 0;
+        const liveExtraMin = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? Math.floor(dayStats.log.clockSeconds / 60) : 0;
+        const liveExtraTargetReps = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? dayStats.repSummary.doneTargetReps : 0;
+        const liveExtraActualReps = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? dayStats.repSummary.actualReps : 0;
+        const liveExtraMinReps = (!hasSavedStrengthToday && dayStats && !dayStats.isCardioWorkout) ? dayStats.repSummary.doneMinReps : 0;
+
+        const liveSoloCardioMin = (!hasSavedSoloCardioToday && standaloneCardio.done) ? standaloneCardio.minutes : 0;
+        const liveWorkoutCardioMin = (!hasSavedWorkoutCardioToday && workoutCardio.enabledInWorkout && workoutCardio.done) ? workoutCardio.minutes : 0;
+        const liveExtraCardioMin = liveSoloCardioMin + liveWorkoutCardioMin;
+        const liveExtraSessions = ((!hasSavedStrengthToday && (liveExtraSets > 0 || liveWorkoutCardioMin > 0)) ? 1 : 0) + (liveSoloCardioMin > 0 ? 1 : 0);
 
         let metricsHtml = '';
         if (state.homeTimeFilter === 'day') {
-          const pct = dayStats ? dayStats.pct : 0;
-          const vol = dayStats ? dayStats.totalVolume : 0;
-          const doneS = dayStats ? dayStats.doneSets : 0;
-          const totS = dayStats ? dayStats.totalSets : 0;
-          const mins = dayStats ? Math.floor(dayStats.log.clockSeconds / 60) : 0;
-          const pAq = dayStats ? dayStats.phaseCounts.AQ : 0;
-          const pRec = dayStats ? dayStats.phaseCounts.REC : 0;
-          const pVal = dayStats ? dayStats.phaseCounts.VAL : 0;
-          const rs = dayStats ? dayStats.repSummary : {
-            doneCount: 0,
-            plannedTargetReps: 0, plannedMinReps: 0, plannedMaxReps: 0,
-            doneTargetReps: 0, actualReps: 0, status: 'pending', completionRepPct: 0, adherencePct: 0,
-            setsAbove: 0, setsMet: 0, setsBelow: 0
-          };
-          const repBadge = getRepAchievementMeta(rs.status);
-          const repBarPct = rs.doneCount > 0 ? Math.min(100, rs.adherencePct) : 0;
-          const repSubNote = rs.doneCount > 0
-            ? (rs.status === 'above'
-                ? `${rs.setsAbove} série(s) acima da faixa • ${rs.adherencePct}% da meta executada`
-                : rs.status === 'below'
-                  ? `${rs.setsBelow} série(s) abaixo da faixa • ${rs.adherencePct}% da meta executada`
-                  : `Todas as ${rs.doneCount} série(s) dentro da faixa • ${rs.adherencePct}% da meta`)
-            : (hasLoaded
-                ? `Conclua séries em Treinar para comparar reps reais vs. meta (${rs.plannedMinReps}–${rs.plannedMaxReps} reps).`
-                : 'Selecione um treino acima para carregar a meta de repetições.');
-
-          metricsHtml = `
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-[var(--muted-foreground)]">${hasLoaded ? `${dayStats.workoutMeta.id} • ${dayStats.workoutMeta.name}` : 'Treino do Dia (aguardando seleção)'}</span>
-              <span class="text-sm font-bold tabular-nums text-[var(--primary)]">${pct}%</span>
-            </div>
-            <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden">
-              <div class="h-full rounded-full ${pct === 100 && hasLoaded ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div class="rounded-xl bg-[var(--content)] p-2.5">
-                <p class="text-xs text-[var(--muted-foreground)]">Volume Hoje</p>
-                <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${formatNumber(vol)} kg</p>
+          if (isCardioLoaded && dayStats) {
+            const cPct = userCardio.done ? 100 : 0;
+            metricsHtml = `
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-[var(--muted-foreground)]">CARDIO • Dia Só de Cardio</span>
+                <span class="text-sm font-bold tabular-nums text-[var(--primary)]">${cPct}%</span>
               </div>
-              <div class="rounded-xl bg-[var(--content)] p-2.5">
-                <p class="text-xs text-[var(--muted-foreground)]">Séries</p>
-                <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${doneS} / ${totS}</p>
-              </div>
-              <div class="rounded-xl bg-[var(--content)] p-2.5">
-                <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
-                <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${mins} min</p>
-              </div>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
-                <span class="text-xs text-[var(--muted-foreground)]">Aquec.</span>
-                <span class="text-xs font-bold tabular-nums">${pAq}</span>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
-                <span class="text-xs text-[var(--muted-foreground)]">Reconh.</span>
-                <span class="text-xs font-bold tabular-nums">${pRec}</span>
-              </div>
-              <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
-                <span class="text-xs text-[var(--muted-foreground)]">Válidas</span>
-                <span class="text-xs font-bold tabular-nums">${pVal}</span>
-              </div>
-            </div>
-
-            <!-- Metas de Repetições vs. Repetições Reais -->
-            <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-xs font-bold text-[var(--foreground)]">Metas de Reps vs. Reps Reais</span>
-                <span class="text-xs font-bold px-2 py-0.5 rounded-md ${repBadge.badgeClass}">${repBadge.label}</span>
+              <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden">
+                <div class="h-full rounded-full ${cPct === 100 ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${cPct}%"></div>
               </div>
               <div class="grid grid-cols-3 gap-2">
-                <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
-                  <p class="text-xs text-[var(--muted-foreground)]">Planejado</p>
-                  <p class="text-sm font-bold tabular-nums">${rs.plannedTargetReps}</p>
-                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${hasLoaded ? `${rs.plannedMinReps}–${rs.plannedMaxReps}` : '0–0'}</p>
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Modalidade</p>
+                  <p class="text-xs font-bold text-[var(--foreground)] truncate pt-0.5">${escapeHtml(cardioMachineLabel)}</p>
                 </div>
-                <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
-                  <p class="text-xs text-[var(--muted-foreground)]">Meta Feita</p>
-                  <p class="text-sm font-bold tabular-nums">${rs.doneTargetReps}</p>
-                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${rs.doneCount} série(s)</p>
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Cardio Total</p>
+                  <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${userCardio.minutes} min</p>
                 </div>
-                <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
-                  <p class="text-xs text-[var(--muted-foreground)]">Reps Reais</p>
-                  <p class="text-sm font-bold tabular-nums text-[var(--primary)]">${rs.actualReps}</p>
-                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${rs.doneCount > 0 ? `${rs.adherencePct}%` : '—'}</p>
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Status</p>
+                  <p class="text-xs font-bold pt-0.5 ${userCardio.done ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${userCardio.done ? '✓ Concluído' : 'Em aberto'}</p>
                 </div>
               </div>
-              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
-                <div class="h-full rounded-full ${repBadge.barClass} transition-all duration-300" style="width: ${repBarPct}%"></div>
+              ${hasSavedCardioToday ? '<p class="text-xs font-semibold text-[var(--success)]">✓ Cardio de hoje já registrado no Histórico.</p>' : ''}
+            `;
+          } else {
+            const pct = dayStats ? dayStats.pct : 0;
+            const vol = dayStats ? dayStats.totalVolume : 0;
+            const doneS = dayStats ? dayStats.doneSets : 0;
+            const totS = dayStats ? dayStats.totalSets : 0;
+            const strengthMins = dayStats ? Math.floor(dayStats.log.clockSeconds / 60) : 0;
+            const activeCardioMin = (userCardio.enabledInWorkout && userCardio.done) ? userCardio.minutes : 0;
+            const mins = strengthMins + activeCardioMin;
+            const pAq = dayStats ? dayStats.phaseCounts.AQ : 0;
+            const pRec = dayStats ? dayStats.phaseCounts.REC : 0;
+            const pVal = dayStats ? dayStats.phaseCounts.VAL : 0;
+            const rs = dayStats ? dayStats.repSummary : {
+              doneCount: 0,
+              plannedTargetReps: 0, plannedMinReps: 0, plannedMaxReps: 0,
+              doneTargetReps: 0, actualReps: 0, status: 'pending', completionRepPct: 0, adherencePct: 0,
+              setsAbove: 0, setsMet: 0, setsBelow: 0
+            };
+            const repBadge = getRepAchievementMeta(rs.status);
+            const repBarPct = rs.doneCount > 0 ? Math.min(100, rs.adherencePct) : 0;
+            const repSubNote = rs.doneCount > 0
+              ? (rs.status === 'above'
+                  ? `${rs.setsAbove} série(s) acima da faixa • ${rs.adherencePct}% da meta executada`
+                  : rs.status === 'below'
+                    ? `${rs.setsBelow} série(s) abaixo da faixa • ${rs.adherencePct}% da meta executada`
+                    : `Todas as ${rs.doneCount} série(s) dentro da faixa • ${rs.adherencePct}% da meta`)
+              : (hasLoaded
+                  ? `Conclua séries em Treinar para comparar reps reais vs. meta (${rs.plannedMinReps}–${rs.plannedMaxReps} reps).`
+                  : 'Selecione um treino acima para carregar a meta de repetições.');
+
+            const dayCardioNote = userCardio.enabledInWorkout ? `
+              <div class="px-3 py-2 rounded-xl ${userCardio.done ? 'soft-success-bg border soft-success-border' : 'bg-[var(--content)] border border-[var(--border)]'} flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold ${userCardio.done ? 'text-[var(--success)]' : 'text-[var(--foreground)]'}">
+                  Cardio: ${escapeHtml(cardioMachineLabel)} • ${userCardio.minutes} min
+                </span>
+                <span class="text-xs font-bold ${userCardio.done ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${userCardio.done ? '✓ Concluído' : 'Planejado'}</span>
               </div>
-              <p class="text-xs text-[var(--muted-foreground)]">${repSubNote}</p>
-            </div>
-          `;
+            ` : '';
+
+            metricsHtml = `
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-[var(--muted-foreground)]">${hasLoaded ? `${dayStats.workoutMeta.id} • ${dayStats.workoutMeta.name}` : 'Treino do Dia (aguardando seleção)'}</span>
+                <span class="text-sm font-bold tabular-nums text-[var(--primary)]">${pct}%</span>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden">
+                <div class="h-full rounded-full ${pct === 100 && hasLoaded ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Volume Hoje</p>
+                  <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${formatNumber(vol)} kg</p>
+                </div>
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Séries</p>
+                  <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${doneS} / ${totS}</p>
+                </div>
+                <div class="rounded-xl bg-[var(--content)] p-2.5">
+                  <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
+                  <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${mins} min</p>
+                </div>
+              </div>
+              ${dayCardioNote}
+              <div class="grid grid-cols-3 gap-2">
+                <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
+                  <span class="text-xs text-[var(--muted-foreground)]">Aquec.</span>
+                  <span class="text-xs font-bold tabular-nums">${pAq}</span>
+                </div>
+                <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
+                  <span class="text-xs text-[var(--muted-foreground)]">Reconh.</span>
+                  <span class="text-xs font-bold tabular-nums">${pRec}</span>
+                </div>
+                <div class="px-2.5 py-1.5 rounded-xl bg-[var(--content)] flex items-center justify-between">
+                  <span class="text-xs text-[var(--muted-foreground)]">Válidas</span>
+                  <span class="text-xs font-bold tabular-nums">${pVal}</span>
+                </div>
+              </div>
+
+              <!-- Metas de Repetições vs. Repetições Reais -->
+              <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-xs font-bold text-[var(--foreground)]">Metas de Reps vs. Reps Reais</span>
+                  <span class="text-xs font-bold px-2 py-0.5 rounded-md ${repBadge.badgeClass}">${repBadge.label}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
+                    <p class="text-xs text-[var(--muted-foreground)]">Planejado</p>
+                    <p class="text-sm font-bold tabular-nums">${rs.plannedTargetReps}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${hasLoaded ? `${rs.plannedMinReps}–${rs.plannedMaxReps}` : '0–0'}</p>
+                  </div>
+                  <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
+                    <p class="text-xs text-[var(--muted-foreground)]">Meta Feita</p>
+                    <p class="text-sm font-bold tabular-nums">${rs.doneTargetReps}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${rs.doneCount} série(s)</p>
+                  </div>
+                  <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
+                    <p class="text-xs text-[var(--muted-foreground)]">Reps Reais</p>
+                    <p class="text-sm font-bold tabular-nums text-[var(--primary)]">${rs.actualReps}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${rs.doneCount > 0 ? `${rs.adherencePct}%` : '—'}</p>
+                  </div>
+                </div>
+                <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                  <div class="h-full rounded-full ${repBadge.barClass} transition-all duration-300" style="width: ${repBarPct}%"></div>
+                </div>
+                <p class="text-xs text-[var(--muted-foreground)]">${repSubNote}</p>
+              </div>
+            `;
+          }
         } else if (state.homeTimeFilter === 'week') {
           const weekStartIso = getWeekStartIso();
           const weekEntries = myHistory.filter((h) => h.date >= weekStartIso && h.date <= todayIso);
           const weekVol = weekEntries.reduce((a, h) => a + h.volumeKg, 0) + liveExtraVol;
           const weekSets = weekEntries.reduce((a, h) => a + h.completedSetsTotal, 0) + liveExtraSets;
-          const weekSessions = weekEntries.length + (liveExtraSets > 0 ? 1 : 0);
-          const weekMin = weekEntries.reduce((a, h) => a + h.durationMin, 0) + liveExtraMin;
+          const weekSessions = weekEntries.length + liveExtraSessions;
+          const weekMin = weekEntries.reduce((a, h) => a + h.durationMin, 0) + liveExtraMin + liveExtraCardioMin;
+          const weekCardioMin = weekEntries.reduce((a, h) => a + getSnapshotCardioMinutes(h), 0) + liveExtraCardioMin;
+          const weekCardioCount = weekEntries.filter((h) => getSnapshotCardioMinutes(h) > 0).length + (liveExtraCardioMin > 0 ? 1 : 0);
           const weekTargetReps = weekEntries.reduce((a, h) => a + h.targetRepsTotal, 0) + liveExtraTargetReps;
           const weekActualReps = weekEntries.reduce((a, h) => a + h.actualRepsTotal, 0) + liveExtraActualReps;
           const weekMinReps = weekEntries.reduce((a, h) => a + h.repMinTotal, 0) + liveExtraMinReps;
           const weekRepStatus = weekTargetReps === 0 ? 'pending' : (weekActualReps < weekMinReps ? 'below' : (weekActualReps > weekTargetReps ? 'above' : 'met'));
           const weekRepPct = weekTargetReps > 0 ? Math.round((weekActualReps / weekTargetReps) * 100) : 0;
           const weekBadge = getRepAchievementMeta(weekRepStatus);
+
+          const weekSummaryList = weekEntries.map((h) => {
+            if (h.workoutId === 'CARDIO') {
+              return `${h.date.slice(8, 10)}/${h.date.slice(5, 7)} (Cardio ${h.cardio ? h.cardio.machineLabel : ''} • ${h.durationMin}m)`;
+            }
+            const cSuffix = (h.cardio && h.cardio.done) ? ` + Cardio ${h.cardio.minutes}m` : '';
+            return `${h.date.slice(8, 10)}/${h.date.slice(5, 7)} (${h.workoutId} • ${formatNumber(h.volumeKg)} kg${cSuffix})`;
+          }).join(' • ');
 
           metricsHtml = `
             <div class="flex items-center justify-between gap-2">
@@ -1568,6 +1933,10 @@
                 <p class="text-sm font-bold tabular-nums">${weekMin} min</p>
               </div>
             </div>
+            <div class="px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-[var(--foreground)]">Cardio Contabilizado (Semana)</span>
+              <span class="text-xs font-bold text-[var(--success)] tabular-nums">${weekCardioMin} min (${weekCardioCount} sess.)</span>
+            </div>
             <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-1.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <span class="text-xs font-bold text-[var(--foreground)]">Reps Reais vs. Meta (Semana)</span>
@@ -1582,18 +1951,21 @@
               </div>
             </div>
             <div class="p-2.5 rounded-xl bg-[var(--content)] space-y-1">
-              <p class="text-xs font-semibold text-[var(--foreground)]">Treinos registrados na semana:</p>
-              <p class="text-xs text-[var(--muted-foreground)]">${weekEntries.map((h) => `${h.date.slice(8, 10)}/${h.date.slice(5, 7)} (${h.workoutId} • ${formatNumber(h.volumeKg)} kg)`).join(' • ') || 'Nenhum treino finalizado'}${liveExtraVol > 0 ? ` • Hoje (${formatNumber(liveExtraVol)} kg ao vivo)` : ''}</p>
+              <p class="text-xs font-semibold text-[var(--foreground)]">Treinos e cardios registrados na semana:</p>
+              <p class="text-xs text-[var(--muted-foreground)]">${weekSummaryList || 'Nenhum treino finalizado'}${liveExtraVol > 0 ? ` • Hoje (${formatNumber(liveExtraVol)} kg ao vivo)` : ''}${liveExtraCardioMin > 0 ? ` • Hoje (Cardio ${liveExtraCardioMin}m ao vivo)` : ''}</p>
             </div>
           `;
         } else {
           const monthPrefixNow = todayIso.slice(0, 7);
           const monthEntries = myHistory.filter((h) => h.date.startsWith(monthPrefixNow));
           const monthVol = monthEntries.reduce((a, h) => a + h.volumeKg, 0) + liveExtraVol;
-          const monthSessions = monthEntries.length + (liveExtraSets > 0 ? 1 : 0);
-          const avgVol = monthSessions > 0 ? Math.round(monthVol / monthSessions) : 0;
-          const ulCount = monthEntries.filter((h) => h.workoutId <= 'TR-05').length;
-          const fbCount = monthEntries.filter((h) => h.workoutId >= 'TR-06').length;
+          const monthSessions = monthEntries.length + liveExtraSessions;
+          const strengthSessionsCount = monthEntries.filter((h) => h.workoutId !== 'CARDIO').length + (liveExtraSets > 0 ? 1 : 0);
+          const avgVol = strengthSessionsCount > 0 ? Math.round(monthVol / strengthSessionsCount) : 0;
+          const ulCount = monthEntries.filter((h) => h.workoutId >= 'TR-01' && h.workoutId <= 'TR-05').length;
+          const fbCount = monthEntries.filter((h) => h.workoutId >= 'TR-06' && h.workoutId <= 'TR-09').length;
+          const monthCardioMin = monthEntries.reduce((a, h) => a + getSnapshotCardioMinutes(h), 0) + liveExtraCardioMin;
+          const monthCardioSessions = monthEntries.filter((h) => getSnapshotCardioMinutes(h) > 0).length + (liveExtraCardioMin > 0 ? 1 : 0);
           const monthTargetReps = monthEntries.reduce((a, h) => a + h.targetRepsTotal, 0) + liveExtraTargetReps;
           const monthActualReps = monthEntries.reduce((a, h) => a + h.actualRepsTotal, 0) + liveExtraActualReps;
           const monthMinReps = monthEntries.reduce((a, h) => a + h.repMinTotal, 0) + liveExtraMinReps;
@@ -1604,7 +1976,7 @@
           metricsHtml = `
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-bold text-[var(--muted-foreground)]">Mês • ${formatMonthYearPtBr(todayIso)}</span>
-              <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)]">${monthSessions} treinos no mês</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)]">${monthSessions} sessões no mês</span>
             </div>
             <div class="grid grid-cols-3 gap-2">
               <div class="rounded-xl bg-[var(--content)] p-2.5">
@@ -1612,13 +1984,17 @@
                 <p class="text-sm font-bold tabular-nums">${formatNumber(monthVol)} kg</p>
               </div>
               <div class="rounded-xl bg-[var(--content)] p-2.5">
-                <p class="text-xs text-[var(--muted-foreground)]">Média/Treino</p>
+                <p class="text-xs text-[var(--muted-foreground)]">Média/Força</p>
                 <p class="text-sm font-bold tabular-nums">${formatNumber(avgVol)} kg</p>
               </div>
               <div class="rounded-xl bg-[var(--content)] p-2.5">
                 <p class="text-xs text-[var(--muted-foreground)]">Divisão</p>
                 <p class="text-xs font-bold tabular-nums pt-0.5">${ulCount} UL / ${fbCount} FB</p>
               </div>
+            </div>
+            <div class="px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-[var(--foreground)]">Cardio no Mês</span>
+              <span class="text-xs font-bold text-[var(--success)] tabular-nums">${monthCardioMin} min (${monthCardioSessions} sess.)</span>
             </div>
             <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-1.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1640,10 +2016,10 @@
           `;
         }
 
-        // Sub-selector shown ONLY when user picks "Personalizado" in the initial workout selector
+        // Sub-selector shown ONLY when user picks "Treino Livre / Personalizado" in the initial workout selector
         const customPickerHtml = state.homeSelectedChoice === 'custom' ? `
           <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2 animate-pop">
-            <p class="text-xs font-bold text-[var(--foreground)]">Escolha o treino Personalizado / Upper-Lower:</p>
+            <p class="text-xs font-bold text-[var(--foreground)]">Escolha o Treino Livre ou Upper/Lower:</p>
             <div class="flex flex-wrap gap-1.5">
               ${['TR-01', 'TR-02', 'TR-03', 'TR-04', 'TR-05'].map((wid) => `
                 <button data-home-custom="${wid}" type="button" class="h-8 px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
@@ -1656,74 +2032,80 @@
                 state.homeCustomSubChoice === 'CUSTOM'
                   ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
                   : 'soft-primary-bg soft-primary-border text-[var(--primary)]'
-              }">+ Montar Seleção Própria</button>
+              }">+ Montar Treino Livre</button>
             </div>
           </div>
         ` : '';
 
-        // ON-DEMAND "Ordem Oficial" section: ONLY rendered after user selects a workout!
+        // ON-DEMAND Section: Cardio solo OR Ordem Oficial + Cardio opcional
         let officialOrderSection = '';
         if (hasLoaded && dayStats) {
-          const exListHtml = dayStats.userWorkoutData.exercises.map((ex, idx) => {
-            const doneC = ex.sets.filter((s) => s.done).length;
-            const allDone = doneC === ex.sets.length && ex.sets.length > 0;
-            const restInfo = getPrescribedRestInfo(ex);
-            const techTag = ex.lastTech !== 'none' ? ` • ${TECH_META[ex.lastTech].label}` : '';
-            const exRep = evaluateSetListReps(ex.sets, false);
-            const exBadge = getRepAchievementMeta(exRep.status);
-            const repLine = exRep.doneCount > 0
-              ? `Reps: <strong>${exRep.actualReps}</strong> / ${exRep.doneTargetReps} meta (${exRep.plannedTargetReps} total)`
-              : `Meta planejada: ${exRep.plannedTargetReps} reps (${exRep.plannedMinReps}–${exRep.plannedMaxReps})`;
-            return `
-              <div class="w-full flex flex-col gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors">
-                <div class="flex items-center justify-between gap-2 w-full">
-                  <button data-jump-ex="${idx}" type="button" class="text-left min-w-0 flex-1 cursor-pointer">
-                    <p class="text-sm font-semibold text-[var(--foreground)] truncate">${idx + 1}. ${escapeHtml(ex.name)}</p>
-                    <p class="text-xs text-[var(--muted-foreground)] truncate">${ex.aq} aq + ${ex.rec} rec + ${ex.val} vál = ${ex.sets.length}s • ${restInfo.label}${techTag}</p>
-                  </button>
-                  <div class="flex items-center gap-1.5 shrink-0">
-                    <button data-home-video="${idx}" type="button" class="h-7 px-2 rounded-lg soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer" aria-label="Vídeo de referência: ${escapeHtml(ex.name)}">▶ Vídeo</button>
-                    <button data-jump-ex="${idx}" type="button" class="text-xs font-bold tabular-nums px-2 py-1 rounded-lg cursor-pointer ${allDone ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]'}">
-                      ${allDone ? '✓ ' : ''}${doneC}/${ex.sets.length}
+          if (isCardioLoaded) {
+            officialOrderSection = renderCardioPanelHtml(dayStats.log, true);
+          } else {
+            const exListHtml = dayStats.userWorkoutData.exercises.map((ex, idx) => {
+              const doneC = ex.sets.filter((s) => s.done).length;
+              const allDone = doneC === ex.sets.length && ex.sets.length > 0;
+              const restInfo = getPrescribedRestInfo(ex);
+              const techTag = ex.lastTech !== 'none' ? ` • ${TECH_META[ex.lastTech].label}` : '';
+              const exRep = evaluateSetListReps(ex.sets, false);
+              const exBadge = getRepAchievementMeta(exRep.status);
+              const repLine = exRep.doneCount > 0
+                ? `Reps: <strong>${exRep.actualReps}</strong> / ${exRep.doneTargetReps} meta (${exRep.plannedTargetReps} total)`
+                : `Meta planejada: ${exRep.plannedTargetReps} reps (${exRep.plannedMinReps}–${exRep.plannedMaxReps})`;
+              return `
+                <div class="w-full flex flex-col gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors">
+                  <div class="flex items-center justify-between gap-2 w-full">
+                    <button data-jump-ex="${idx}" type="button" class="text-left min-w-0 flex-1 cursor-pointer">
+                      <p class="text-sm font-semibold text-[var(--foreground)] truncate">${idx + 1}. ${escapeHtml(ex.name)}</p>
+                      <p class="text-xs text-[var(--muted-foreground)] truncate">${ex.aq} aq + ${ex.rec} rec + ${ex.val} vál = ${ex.sets.length}s • ${restInfo.label}${techTag}</p>
                     </button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button data-home-video="${idx}" type="button" class="h-7 px-2 rounded-lg soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer" aria-label="Vídeo de referência: ${escapeHtml(ex.name)}">▶ Vídeo</button>
+                      <button data-jump-ex="${idx}" type="button" class="text-xs font-bold tabular-nums px-2 py-1 rounded-lg cursor-pointer ${allDone ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]'}">
+                        ${allDone ? '✓ ' : ''}${doneC}/${ex.sets.length}
+                      </button>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 w-full pt-1 border-t border-[var(--card-border)]">
+                    <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${repLine}</span>
+                    ${exRep.doneCount > 0 ? `<span class="text-xs font-bold px-1.5 py-0.5 rounded-md ${exBadge.badgeClass} shrink-0">${exBadge.short}</span>` : ''}
                   </div>
                 </div>
-                <div class="flex items-center justify-between gap-2 w-full pt-1 border-t border-[var(--card-border)]">
-                  <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${repLine}</span>
-                  ${exRep.doneCount > 0 ? `<span class="text-xs font-bold px-1.5 py-0.5 rounded-md ${exBadge.badgeClass} shrink-0">${exBadge.short}</span>` : ''}
+              `;
+            }).join('');
+
+            officialOrderSection = `
+              <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm animate-pop">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)] mb-1">
+                      Carregado • ${dayStats.workoutMeta.id} (v${dayStats.workoutMeta.version})
+                    </span>
+                    <h3 class="text-sm font-bold text-[var(--foreground)]">Ordem Oficial — ${dayStats.workoutMeta.name}</h3>
+                    <p class="text-xs text-[var(--muted-foreground)]">${dayStats.userWorkoutData.exercises.length} exercícios • ${dayStats.totalSets} séries totais</p>
+                  </div>
+                  ${dayStats.workoutMeta.id === 'CUSTOM'
+                    ? '<button id="btn-edit-custom-list" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Editar Lista</button>'
+                    : ''}
                 </div>
-              </div>
+
+                <div class="space-y-2">${exListHtml}</div>
+
+                ${renderCardioPanelHtml(dayStats.log, false)}
+
+                <button id="btn-hero-start" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  <span>${dayStats.doneSets > 0 ? 'Continuar Treino Selecionado' : 'Iniciar Treino Selecionado'}</span>
+                </button>
+              </section>
             `;
-          }).join('');
-
-          officialOrderSection = `
-            <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm animate-pop">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)] mb-1">
-                    Carregado • ${dayStats.workoutMeta.id} (v${dayStats.workoutMeta.version})
-                  </span>
-                  <h3 class="text-sm font-bold text-[var(--foreground)]">Ordem Oficial — ${dayStats.workoutMeta.name}</h3>
-                  <p class="text-xs text-[var(--muted-foreground)]">${dayStats.userWorkoutData.exercises.length} exercícios • ${dayStats.totalSets} séries totais</p>
-                </div>
-                ${dayStats.workoutMeta.id === 'CUSTOM'
-                  ? '<button id="btn-edit-custom-list" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Editar Lista</button>'
-                  : ''}
-              </div>
-
-              <div class="space-y-2">${exListHtml}</div>
-
-              <button id="btn-hero-start" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform cursor-pointer">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-                <span>${dayStats.doneSets > 0 ? 'Continuar Treino Selecionado' : 'Iniciar Treino Selecionado'}</span>
-              </button>
-            </section>
-          `;
+          }
         } else {
           officialOrderSection = `
             <section class="bg-[var(--card)] border border-dashed border-[var(--border)] rounded-2xl p-5 text-center space-y-1.5">
               <p class="text-sm font-bold text-[var(--foreground)]">Ordem Oficial aguardando seleção</p>
-              <p class="text-xs text-[var(--muted-foreground)]">Escolha <strong>Full Body 1</strong>, <strong>Full Body 2</strong>, <strong>Full Body 3</strong>, <strong>Full Body 4</strong> ou <strong>Personalizado</strong> no seletor acima para carregar os exercícios.</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Escolha <strong>Full Body 1</strong>, <strong>Full Body 2</strong>, <strong>Full Body 3</strong>, <strong>Full Body 4</strong>, <strong>Treino Livre</strong> ou <strong>Cardio</strong> no seletor acima.</p>
             </section>
           `;
         }
@@ -1759,7 +2141,8 @@
                 <option value="TR-07" ${state.homeSelectedChoice === 'TR-07' ? 'selected' : ''}>Full Body 2 (TR-07 • Padrão)</option>
                 <option value="TR-08" ${state.homeSelectedChoice === 'TR-08' ? 'selected' : ''}>Full Body 3 (TR-08 • Rest pause)</option>
                 <option value="TR-09" ${state.homeSelectedChoice === 'TR-09' ? 'selected' : ''}>Full Body 4 (TR-09 • Padrão)</option>
-                <option value="custom" ${state.homeSelectedChoice === 'custom' ? 'selected' : ''}>Personalizado (Upper/Lower TR-01 a 05 ou Custom)</option>
+                <option value="custom" ${state.homeSelectedChoice === 'custom' ? 'selected' : ''}>Treino Livre / Personalizado (Upper/Lower 1–5 ou Livre)</option>
+                <option value="CARDIO" ${state.homeSelectedChoice === 'CARDIO' ? 'selected' : ''}>Cardio (Dia Só de Cardio)</option>
               </select>
             </div>
 
@@ -1771,7 +2154,7 @@
             ${metricsHtml}
           </section>
 
-          <!-- On-Demand "Ordem Oficial" List (Loaded ONLY after selection) -->
+          <!-- On-Demand List or Cardio Panel -->
           ${officialOrderSection}
         `;
       }
@@ -1781,22 +2164,6 @@
         const uid = getEffectiveUserId();
         const stats = computeUserStats(uid);
         const { log, workoutMeta, userWorkoutData } = stats;
-        if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
-          return `
-            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-5 text-center space-y-3 shadow-sm">
-              <h2 class="text-base font-bold text-[var(--foreground)]">Treino Personalizado Vazio</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Escolha os exercícios da base oficial para montar sua ficha personalizada.</p>
-              <button id="btn-treinar-edit-custom" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">+ Montar Treino Personalizado</button>
-              <button data-select-workout="TR-06" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
-            </section>
-          `;
-        }
-        const exIdx = Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1);
-        const ex = userWorkoutData.exercises[exIdx];
-        const exHist = getRealExerciseHistory(ex.name);
-        const firstPendingIdx = ex.sets.findIndex((s) => !s.done);
-        const restInfo = getPrescribedRestInfo(ex);
-        const exRest = getExerciseRestSummary(ex);
 
         // Master-only athlete inspector bar (only when non-master athletes exist)
         const hasGuestAthletes = state.group.members.some((m) => !m.isMaster);
@@ -1814,15 +2181,16 @@
         ` : '';
 
         const blockButtons = [
-          { id: 'upper_lower', label: 'Upper/Lower (TR-01 a 05)' },
-          { id: 'full_body', label: 'Full Body (TR-06 a 09)' }
+          { id: 'upper_lower', label: 'Upper/Lower' },
+          { id: 'full_body', label: 'Full Body' },
+          { id: 'cardio', label: 'Cardio' }
         ].map((b) => `
           <button data-select-block="${b.id}" type="button" class="h-9 px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
             log.activeBlock === b.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'
           }">${b.label}</button>
         `).join('');
 
-        const blockWorkouts = log.activeBlock === 'custom'
+        const blockWorkouts = (log.activeBlock === 'custom' || log.activeBlock === 'cardio')
           ? []
           : Object.values(state.workouts).filter((w) => w.block === log.activeBlock);
 
@@ -1834,6 +2202,62 @@
             <span class="font-medium opacity-90">${w.name.replace('Treino ', '')}</span>
           </button>
         `).join('');
+
+        const workoutSwitcherSection = `
+          <section class="space-y-2">
+            <div class="grid grid-cols-3 gap-1.5 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-1">
+              ${blockButtons}
+            </div>
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              ${workoutChips}
+              <button data-select-workout="CUSTOM" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                log.activeWorkoutId === 'CUSTOM' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--border)] text-[var(--primary)]'
+              }">Treino Livre</button>
+              <button data-select-workout="CARDIO" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                log.activeWorkoutId === 'CARDIO' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--border)] text-[var(--foreground)]'
+              }">Cardio</button>
+            </div>
+          </section>
+        `;
+
+        if (log.activeWorkoutId === 'CARDIO') {
+          const cObj = normalizeCardioState(log.standaloneCardio);
+          const cLabel = getCardioMachineLabel(cObj.machine, cObj.customMachine);
+          return `
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)]">CARDIO • Dia Só de Cardio</span>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-1">${escapeHtml(cLabel)} • ${cObj.minutes} min • ${cObj.done ? '✓ Concluído' : 'Em andamento'}</p>
+                </div>
+                <span class="text-sm font-bold tabular-nums ${cObj.done ? 'text-[var(--success)]' : 'text-[var(--primary)]'}">${cObj.done ? '100%' : '0%'}</span>
+              </div>
+              ${masterUserSwitcher}
+            </section>
+            ${workoutSwitcherSection}
+            ${renderCardioPanelHtml(log, true)}
+          `;
+        }
+
+        if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
+          return `
+            ${workoutSwitcherSection}
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-5 text-center space-y-3 shadow-sm">
+              <h2 class="text-base font-bold text-[var(--foreground)]">Treino Livre Vazio</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Escolha exercícios da base oficial para montar seu Treino Livre ou registre apenas o Cardio.</p>
+              <button id="btn-treinar-edit-custom" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">+ Montar Treino Livre</button>
+              <button data-select-workout="TR-06" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
+            </section>
+            ${renderCardioPanelHtml(log, false)}
+          `;
+        }
+
+        const exIdx = Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1);
+        const ex = userWorkoutData.exercises[exIdx];
+        const exHist = getRealExerciseHistory(ex.name);
+        const firstPendingIdx = ex.sets.findIndex((s) => !s.done);
+        const restInfo = getPrescribedRestInfo(ex);
+        const exRest = getExerciseRestSummary(ex);
 
         const exChips = userWorkoutData.exercises.map((item, idx) => {
           const isSel = idx === exIdx;
@@ -2049,18 +2473,8 @@
             ${masterUserSwitcher}
           </section>
 
-          <section class="space-y-2">
-            <div class="grid grid-cols-2 gap-1.5 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-1">
-              ${blockButtons}
-            </div>
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              ${workoutChips}
-              <button data-select-workout="CUSTOM" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
-                log.activeWorkoutId === 'CUSTOM' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--border)] text-[var(--primary)]'
-              }">Personalizado</button>
-            </div>
-            ${globalRestBanner}
-          </section>
+          ${workoutSwitcherSection}
+          ${globalRestBanner}
 
           <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">${exChips}</div>
 
@@ -2106,6 +2520,8 @@
             <div class="space-y-2.5">${setsHtml}</div>
           </section>
 
+          ${renderCardioPanelHtml(log, false)}
+
           <section class="sticky safe-bottom-dock z-20 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3 shadow-lg space-y-2.5">
             ${restDockSection}
             <div class="grid grid-cols-3 gap-2">
@@ -2141,6 +2557,15 @@
               });
             });
           });
+          if (h.cardio && h.cardio.done) {
+            rows.push({
+              data: h.date, usuario: h.userName, treino_id: h.workoutId, treino: h.workoutName, versao: 'v' + h.version,
+              exercicio: `Cardio - ${h.cardio.machineLabel}`, serie: 1, fase: 'Cardio',
+              tecnica: `${h.cardio.minutes} min`, carga_kg: 0, reps: h.cardio.minutes,
+              meta_faixa: 'min', meta_reps: h.cardio.minutes, reps_reais: h.cardio.minutes,
+              volume_kg: 0
+            });
+          }
         });
 
         if (state.exportFormat === 'csv') {
@@ -2156,7 +2581,11 @@
           };
           return { mime: 'application/json;charset=utf-8;', filename: 'automate_gym_backup.json', text: JSON.stringify(payload, null, 2) };
         }
-        const summaryLines = normalizedEntries.map((h) => `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min`);
+        const summaryLines = normalizedEntries.map((h) => {
+          const cTxt = (h.cardio && h.cardio.done) ? ` | Cardio: ${h.cardio.machineLabel} (${h.cardio.minutes} min)` : '';
+          if (h.workoutId === 'CARDIO') return `• ${h.date} | CARDIO (${h.cardio ? h.cardio.machineLabel : h.workoutName}) | ${h.durationMin} min | ✓ Concluído`;
+          return `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min${cTxt}`;
+        });
         return { mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n') };
       }
 
@@ -2190,6 +2619,7 @@
           const monthPrefix = y + '-' + String(m + 1).padStart(2, '0');
           const monthSessions = normalizedHistory.filter((h) => h.date.startsWith(monthPrefix));
           const monthVol = monthSessions.reduce((acc, s) => acc + s.volumeKg, 0);
+          const calCardioMin = monthSessions.reduce((acc, s) => acc + getSnapshotCardioMinutes(s), 0);
 
           const cells = [];
           for (let blank = 0; blank < firstDayDow; blank++) cells.push('<div class="h-12"></div>');
@@ -2199,7 +2629,11 @@
             const hasWorkout = entries.length > 0;
             const isSelected = state.selectedCalendarDate === iso;
             const isToday = iso === getTodayIso();
-            const tag = hasWorkout ? entries[0].workoutId : '';
+            const tag = hasWorkout
+              ? (entries.some((e) => e.workoutId === 'CARDIO') && entries.every((e) => e.workoutId === 'CARDIO')
+                  ? 'CARDIO'
+                  : (entries.some((e) => e.cardio && e.cardio.done) ? entries[0].workoutId + '+C' : entries[0].workoutId))
+              : '';
 
             cells.push(`
               <button data-cal-day="${iso}" type="button" class="h-12 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-xs transition-colors cursor-pointer ${
@@ -2254,11 +2688,21 @@
                     </div>
                   `;
                 }).join('')
-                : `
+                : (entry.workoutId === 'CARDIO' ? '' : `
                   <div class="p-3 rounded-xl bg-[var(--card)] border border-dashed border-[var(--border)] text-center">
                     <p class="text-xs font-semibold text-[var(--muted-foreground)]">Nenhuma série concluída registrada nesta sessão.</p>
                   </div>
-                `;
+                `);
+
+              const cardioSnapHtml = (entry.cardio && entry.cardio.done) ? `
+                <div class="p-2.5 rounded-xl soft-success-bg border soft-success-border flex items-center justify-between gap-2">
+                  <div>
+                    <p class="text-xs font-bold text-[var(--success)]">Cardio Contabilizado: ${escapeHtml(entry.cardio.machineLabel)}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">Tempo total: <strong>${entry.cardio.minutes} min</strong></p>
+                  </div>
+                  <span class="text-xs font-bold text-[var(--success)]">✓ Concluído</span>
+                </div>
+              ` : '';
 
               return `
                 <div class="p-3.5 rounded-2xl bg-[var(--content)] border ${isJustSaved ? 'border-2 soft-success-border' : 'border-[var(--border)]'} space-y-2.5">
@@ -2274,28 +2718,32 @@
                         ${escapeHtml(entry.workoutId)} • ${escapeHtml(entry.workoutName)} • v${entry.version} (Preservado)
                       </span>
                       <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(entry.date)} • ${escapeHtml(entry.userName)}</p>
-                      <p class="text-xs text-[var(--muted-foreground)] tabular-nums">Salvo em: ${escapeHtml(entry.savedAt)} • ${entry.completedSetsTotal}/${entry.plannedSetsTotal} séries</p>
+                      <p class="text-xs text-[var(--muted-foreground)] tabular-nums">Salvo em: ${escapeHtml(entry.savedAt)}${entry.workoutId !== 'CARDIO' ? ` • ${entry.completedSetsTotal}/${entry.plannedSetsTotal} séries` : ''}</p>
                     </div>
                     <div class="text-right shrink-0">
-                      <p class="text-sm font-bold tabular-nums">${formatNumber(entry.volumeKg)} kg</p>
-                      <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${entry.durationMin} min</p>
+                      <p class="text-sm font-bold tabular-nums">${entry.workoutId === 'CARDIO' ? (entry.durationMin + ' min') : (formatNumber(entry.volumeKg) + ' kg')}</p>
+                      <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${entry.workoutId === 'CARDIO' ? 'Cardio' : (entry.durationMin + ' min')}</p>
                     </div>
                   </div>
 
-                  <!-- Metas vs. Repetições Reais da Sessão -->
-                  <div class="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-1.5">
-                    <div class="flex items-center justify-between gap-2 flex-wrap">
-                      <span class="text-xs font-bold text-[var(--foreground)]">Metas vs. Repetições Reais</span>
-                      <span class="text-xs font-bold px-2 py-0.5 rounded-md ${sRepBadge.badgeClass}">${sRepBadge.label}</span>
+                  ${cardioSnapHtml}
+
+                  ${entry.workoutId !== 'CARDIO' ? `
+                    <!-- Metas vs. Repetições Reais da Sessão -->
+                    <div class="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-1.5">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-xs font-bold text-[var(--foreground)]">Metas vs. Repetições Reais</span>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded-md ${sRepBadge.badgeClass}">${sRepBadge.label}</span>
+                      </div>
+                      <div class="flex items-center justify-between text-xs tabular-nums">
+                        <span class="text-[var(--muted-foreground)]">Realizado: <strong class="text-[var(--foreground)]">${entry.actualRepsTotal}</strong> / Meta: <strong>${entry.targetRepsTotal}</strong> reps (${entry.repMinTotal}–${entry.repMaxTotal})</span>
+                        <span class="font-bold text-[var(--primary)]">${sRepPct}%</span>
+                      </div>
+                      <div class="w-full h-2 rounded-full bg-[var(--content)] overflow-hidden">
+                        <div class="h-full rounded-full ${sRepBadge.barClass}" style="width: ${Math.min(100, sRepPct)}%"></div>
+                      </div>
                     </div>
-                    <div class="flex items-center justify-between text-xs tabular-nums">
-                      <span class="text-[var(--muted-foreground)]">Realizado: <strong class="text-[var(--foreground)]">${entry.actualRepsTotal}</strong> / Meta: <strong>${entry.targetRepsTotal}</strong> reps (${entry.repMinTotal}–${entry.repMaxTotal})</span>
-                      <span class="font-bold text-[var(--primary)]">${sRepPct}%</span>
-                    </div>
-                    <div class="w-full h-2 rounded-full bg-[var(--content)] overflow-hidden">
-                      <div class="h-full rounded-full ${sRepBadge.barClass}" style="width: ${Math.min(100, sRepPct)}%"></div>
-                    </div>
-                  </div>
+                  ` : ''}
 
                   <div class="px-2.5 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
                     <strong class="text-[var(--foreground)]">Observações:</strong> ${entry.notes ? escapeHtml(entry.notes) : 'Sem observações registradas'}
@@ -2318,7 +2766,7 @@
                 <button id="btn-cal-prev" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold cursor-pointer" aria-label="Mês anterior">‹</button>
                 <div class="text-center">
                   <h2 class="text-sm font-bold text-[var(--foreground)]">${monthNames[m]} ${y}</h2>
-                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${monthSessions.length} treinos • ${formatNumber(monthVol)} kg no mês</p>
+                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${monthSessions.length} sessões • ${formatNumber(monthVol)} kg${calCardioMin > 0 ? ` • ${calCardioMin}m cardio` : ''}</p>
                 </div>
                 <button id="btn-cal-next" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold cursor-pointer" aria-label="Próximo mês">›</button>
               </div>
@@ -2616,7 +3064,7 @@
           openSheet(`
             <div class="flex items-center justify-between gap-2">
               <div>
-                <h2 class="text-base font-bold text-[var(--foreground)]">Montar Treino Personalizado</h2>
+                <h2 class="text-base font-bold text-[var(--foreground)]">Montar Treino Livre / Personalizado</h2>
                 <p class="text-xs text-[var(--muted-foreground)]">Selecione exercícios da base oficial (${currentIds.size} selecionados)</p>
               </div>
               <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
@@ -2638,7 +3086,7 @@
               }).join('')}
             </div>
             <button id="btn-save-custom" type="button" class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-              Carregar Ordem Oficial Personalizada (${currentIds.size})
+              Carregar Treino Livre (${currentIds.size})
             </button>
           `);
 
@@ -3295,8 +3743,9 @@
         drawPad();
       }
 
-      function openFinishWorkoutSheet() {
+      function openFinishWorkoutSheet(forcedWorkoutId) {
         const uid = getEffectiveUserId();
+        const widOverride = (typeof forcedWorkoutId === 'string' && forcedWorkoutId.trim()) ? forcedWorkoutId.trim() : undefined;
         let draftNotes = '';
 
         function formatNowSavedAt() {
@@ -3305,22 +3754,32 @@
         }
 
         function drawConfirm() {
-          const stats = computeUserStats(uid);
+          const stats = computeUserStats(uid, widOverride);
           const activeMemberName = uid === 'me' ? getCurrentDisplayName() : ((state.group.members.find((m) => m.id === uid) || {}).name || getCurrentDisplayName());
           const rs = stats.repSummary;
           const repBadge = getRepAchievementMeta(rs.status);
           const repPct = rs.doneCount > 0 ? Math.min(100, rs.adherencePct) : 0;
-          const durMin = Math.max(1, Math.round(stats.log.clockSeconds / 60));
+          const cObj = normalizeCardioState(getCardioBucket(stats.log, stats.isCardioWorkout));
+          const cLabel = getCardioMachineLabel(cObj.machine, cObj.customMachine);
+          const strengthMin = Math.max(1, Math.round(stats.log.clockSeconds / 60));
+          const cardioIncluded = stats.isCardioWorkout || (cObj.enabledInWorkout && cObj.done);
+          const durMin = stats.isCardioWorkout ? cObj.minutes : (strengthMin + (cardioIncluded ? cObj.minutes : 0));
 
-          openSheet(`
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <h2 class="text-base font-bold text-[var(--foreground)]">Finalizar & Salvar Snapshot</h2>
-                <p class="text-xs text-[var(--muted-foreground)]">${getTodayIso()} • ${escapeHtml(activeMemberName)}</p>
+          const cardioSummaryHtml = stats.isCardioWorkout ? `
+            <div class="p-3.5 rounded-2xl soft-success-bg border soft-success-border space-y-2 text-center">
+              <p class="text-xs font-bold text-[var(--success)]">CARDIO • Dia Só de Cardio</p>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="rounded-xl bg-[var(--card)] p-2.5 border border-[var(--card-border)]">
+                  <p class="text-xs text-[var(--muted-foreground)]">Máquina</p>
+                  <p class="text-sm font-bold text-[var(--foreground)]">${escapeHtml(cLabel)}</p>
+                </div>
+                <div class="rounded-xl bg-[var(--card)] p-2.5 border border-[var(--card-border)]">
+                  <p class="text-xs text-[var(--muted-foreground)]">Tempo Total</p>
+                  <p class="text-sm font-bold tabular-nums text-[var(--foreground)]">${cObj.minutes} min</p>
+                </div>
               </div>
-              <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
             </div>
-
+          ` : `
             <div class="p-3.5 rounded-2xl soft-success-bg border soft-success-border space-y-2.5 text-center">
               <p class="text-xs font-bold text-[var(--success)]">${escapeHtml(stats.workoutMeta.id)} • ${escapeHtml(stats.workoutMeta.name)} (v${stats.workoutMeta.version})</p>
               <div class="grid grid-cols-3 gap-2">
@@ -3333,12 +3792,22 @@
                   <p class="text-sm font-bold tabular-nums">${stats.doneSets}/${stats.totalSets}</p>
                 </div>
                 <div class="rounded-xl bg-[var(--card)] p-2 border border-[var(--card-border)]">
-                  <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
-                  <p class="text-sm font-bold tabular-nums">${formatTime(stats.log.clockSeconds)}</p>
-                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${durMin} min</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">Tempo Total</p>
+                  <p class="text-sm font-bold tabular-nums">${durMin} min</p>
+                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${cardioIncluded ? `${strengthMin}m + ${cObj.minutes}m cardio` : formatTime(stats.log.clockSeconds)}</p>
                 </div>
               </div>
             </div>
+
+            ${cObj.enabledInWorkout ? `
+              <div class="p-3 rounded-2xl ${cObj.done ? 'soft-success-bg border soft-success-border' : 'soft-warning-bg border soft-warning-border'} flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[var(--foreground)]">Cardio no Treino: ${escapeHtml(cLabel)}</p>
+                  <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${cObj.minutes} min • ${cObj.done ? 'Será contabilizado neste Snapshot' : 'Pendente — toque ao lado para concluir'}</p>
+                </div>
+                ${!cObj.done ? '<button id="btn-finish-mark-cardio" type="button" class="shrink-0 h-8 px-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Concluir</button>' : '<span class="text-xs font-bold text-[var(--success)] shrink-0">✓ Feito</span>'}
+              </div>
+            ` : ''}
 
             <!-- Metas vs. Reps Reais Summary -->
             <div class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
@@ -3357,16 +3826,28 @@
 
             ${stats.doneSets === 0 ? `
               <div class="p-3 rounded-2xl soft-warning-bg border soft-warning-border space-y-2">
-                <p class="text-xs font-semibold text-[var(--warning)]">Nenhuma série foi marcada como concluída ainda. Você pode salvar mesmo assim (com fallback vazio) ou marcar todas as planejadas agora:</p>
+                <p class="text-xs font-semibold text-[var(--warning)]">Nenhuma série foi marcada como concluída ainda. Você pode salvar mesmo assim ou marcar todas as planejadas agora:</p>
                 <button id="btn-autofill-sets" type="button" class="w-full h-9 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
                   Marcar todas as séries planejadas como concluídas
                 </button>
               </div>
             ` : ''}
+          `;
+
+          openSheet(`
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">Finalizar & Salvar Snapshot</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">${getTodayIso()} • ${escapeHtml(activeMemberName)}</p>
+              </div>
+              <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+
+            ${cardioSummaryHtml}
 
             <div class="space-y-1">
               <label for="finish-notes" class="block text-xs font-semibold text-[var(--muted-foreground)]">Observações da sessão (opcional)</label>
-              <input id="finish-notes" type="text" placeholder="Ex.: boa progressão de carga, treino fluido..." class="w-full h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--foreground)]" />
+              <input id="finish-notes" type="text" placeholder="Ex.: boa progressão de carga, cardio leve..." class="w-full h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--foreground)]" />
             </div>
 
             <button id="btn-commit-snapshot" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
@@ -3381,6 +3862,17 @@
           }
           document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
 
+          const markCardioBtn = document.getElementById('btn-finish-mark-cardio');
+          if (markCardioBtn) {
+            markCardioBtn.addEventListener('click', () => {
+              getCardioBucket(stats.log, stats.isCardioWorkout).done = true;
+              saveActiveSession();
+              render();
+              drawConfirm();
+              showToast('Cardio marcado como concluído!');
+            });
+          }
+
           const autofillBtn = document.getElementById('btn-autofill-sets');
           if (autofillBtn) {
             autofillBtn.addEventListener('click', () => {
@@ -3393,16 +3885,31 @@
 
           document.getElementById('btn-commit-snapshot').addEventListener('click', () => {
             try {
-              const latestStats = computeUserStats(uid);
+              const latestStats = computeUserStats(uid, widOverride);
               const latestMember = uid === 'me'
                 ? { id: 'me', name: getCurrentDisplayName() }
                 : (state.group.members.find((m) => m.id === uid) || { id: uid, name: getCurrentDisplayName() });
-              latestStats.log.finishedToday = true;
-              latestStats.log.clockRunning = false;
+              const cardioBucket = getCardioBucket(latestStats.log, latestStats.isCardioWorkout);
+              if (latestStats.isCardioWorkout) {
+                cardioBucket.done = true;
+              } else {
+                latestStats.log.finishedToday = true;
+                latestStats.log.clockRunning = false;
+              }
               state.restTimer.active = false;
               state.restTimer.paused = false;
 
-              const completedExercises = latestStats.userWorkoutData.exercises.map((ex) => {
+              const finalCardio = normalizeCardioState(cardioBucket);
+              const includeCardioInSnap = latestStats.isCardioWorkout || (finalCardio.enabledInWorkout && finalCardio.done);
+              const cardioPayload = includeCardioInSnap ? {
+                machine: finalCardio.machine,
+                customMachine: finalCardio.customMachine,
+                machineLabel: getCardioMachineLabel(finalCardio.machine, finalCardio.customMachine),
+                minutes: finalCardio.minutes,
+                done: true
+              } : null;
+
+              const completedExercises = latestStats.isCardioWorkout ? [] : latestStats.userWorkoutData.exercises.map((ex) => {
                 const doneOnly = ex.sets
                   .map((s, idx) => ({ s, idx }))
                   .filter((item) => item.s && item.s.done)
@@ -3426,6 +3933,9 @@
                 };
               }).filter((e) => e.sets.length > 0);
 
+              const baseStrengthMin = latestStats.isCardioWorkout ? 0 : Math.max(1, Math.round(toFiniteNumber(latestStats.log.clockSeconds, 60) / 60));
+              const totalDurMin = Math.max(1, baseStrengthMin + (cardioPayload ? cardioPayload.minutes : 0));
+
               const rawSnap = {
                 id: 'h-' + Date.now(),
                 date: getTodayIso(),
@@ -3434,21 +3944,21 @@
                 workoutId: latestStats.workoutMeta.id,
                 workoutName: latestStats.workoutMeta.name,
                 version: latestStats.workoutMeta.version,
-                durationSec: Math.max(60, Math.round(toFiniteNumber(latestStats.log.clockSeconds, 60))),
-                durationMin: Math.max(1, Math.round(toFiniteNumber(latestStats.log.clockSeconds, 60) / 60)),
-                volumeKg: Math.max(0, Math.round(toFiniteNumber(latestStats.totalVolume, 0))),
-                plannedSetsTotal: latestStats.totalSets,
-                completedSetsTotal: latestStats.doneSets,
-                plannedTargetRepsTotal: latestStats.repSummary.plannedTargetReps,
-                targetRepsTotal: latestStats.repSummary.doneTargetReps,
-                actualRepsTotal: latestStats.repSummary.actualReps,
+                durationSec: totalDurMin * 60,
+                durationMin: totalDurMin,
+                volumeKg: latestStats.isCardioWorkout ? 0 : Math.max(0, Math.round(toFiniteNumber(latestStats.totalVolume, 0))),
+                plannedSetsTotal: latestStats.isCardioWorkout ? 0 : latestStats.totalSets,
+                completedSetsTotal: latestStats.isCardioWorkout ? 0 : latestStats.doneSets,
+                plannedTargetRepsTotal: latestStats.isCardioWorkout ? 0 : latestStats.repSummary.plannedTargetReps,
+                targetRepsTotal: latestStats.isCardioWorkout ? 0 : latestStats.repSummary.doneTargetReps,
+                actualRepsTotal: latestStats.isCardioWorkout ? 0 : latestStats.repSummary.actualReps,
+                cardio: cardioPayload,
                 savedAt: formatNowSavedAt(),
                 notes: (draftNotes || '').trim(),
                 exercisesSnapshot: completedExercises
               };
 
               const snap = normalizeSnapshotEntry(rawSnap);
-              // Validate clean JSON serialization (no undefined/NaN/circular refs)
               const validatedSnap = JSON.parse(JSON.stringify(snap));
 
               const existingIdx = state.historyEntries.findIndex(
@@ -3461,14 +3971,17 @@
               saveActiveSession();
               state.lastSavedSnapshotId = validatedSnap.id;
               syncHomeWithWorkout(validatedSnap.workoutId);
-              state.calendarYear = Number(validatedSnap.date.slice(0, 4)) || 2026;
-              state.calendarMonth = Math.max(0, Math.min(11, (Number(validatedSnap.date.slice(5, 7)) || 12) - 1));
+              state.calendarYear = Number(validatedSnap.date.slice(0, 4)) || new Date().getFullYear();
+              state.calendarMonth = Math.max(0, Math.min(11, (Number(validatedSnap.date.slice(5, 7)) || (new Date().getMonth() + 1)) - 1));
               state.selectedCalendarDate = validatedSnap.date;
 
+              const cFeedTxt = validatedSnap.cardio ? ` • Cardio ${validatedSnap.cardio.machineLabel} (${validatedSnap.cardio.minutes} min)` : '';
               state.group.feed.unshift({
                 id: 'f-' + Date.now(),
                 author: latestMember.name,
-                text: `Concluiu ${validatedSnap.workoutId} (${validatedSnap.workoutName} v${validatedSnap.version}) • ${formatNumber(validatedSnap.volumeKg)} kg • Reps: ${validatedSnap.actualRepsTotal}/${validatedSnap.targetRepsTotal}.`,
+                text: validatedSnap.workoutId === 'CARDIO'
+                  ? `Concluiu Cardio (${validatedSnap.cardio ? validatedSnap.cardio.machineLabel : 'Cardio'}) • ${validatedSnap.durationMin} min.`
+                  : `Concluiu ${validatedSnap.workoutId} (${validatedSnap.workoutName} v${validatedSnap.version}) • ${formatNumber(validatedSnap.volumeKg)} kg${cFeedTxt}.`,
                 time: 'agora'
               });
 
@@ -3482,28 +3995,44 @@
                 <div class="text-center space-y-2 pt-1">
                   <div class="w-12 h-12 mx-auto rounded-2xl soft-success-bg border soft-success-border text-[var(--success)] flex items-center justify-center text-xl font-bold">✓</div>
                   <h2 class="text-base font-bold text-[var(--foreground)]">Snapshot Salvo e Validado!</h2>
-                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutId)} • ${escapeHtml(validatedSnap.workoutName)} (v${validatedSnap.version}) gravado em ${escapeHtml(validatedSnap.date)}</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutId)} • ${escapeHtml(validatedSnap.workoutName)} gravado em ${escapeHtml(validatedSnap.date)}</p>
                 </div>
 
                 <div class="p-3.5 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
-                  <div class="grid grid-cols-3 gap-2 text-center">
-                    <div class="p-2 rounded-xl bg-[var(--card)]">
-                      <p class="text-xs text-[var(--muted-foreground)]">Volume</p>
-                      <p class="text-sm font-bold tabular-nums">${formatNumber(validatedSnap.volumeKg)} kg</p>
+                  ${validatedSnap.workoutId === 'CARDIO' ? `
+                    <div class="grid grid-cols-2 gap-2 text-center">
+                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                        <p class="text-xs text-[var(--muted-foreground)]">Modalidade</p>
+                        <p class="text-sm font-bold">${escapeHtml(validatedSnap.cardio ? validatedSnap.cardio.machineLabel : 'Cardio')}</p>
+                      </div>
+                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                        <p class="text-xs text-[var(--muted-foreground)]">Tempo Total</p>
+                        <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
+                      </div>
                     </div>
-                    <div class="p-2 rounded-xl bg-[var(--card)]">
-                      <p class="text-xs text-[var(--muted-foreground)]">Séries</p>
-                      <p class="text-sm font-bold tabular-nums">${validatedSnap.completedSetsTotal}/${validatedSnap.plannedSetsTotal}</p>
+                  ` : `
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                        <p class="text-xs text-[var(--muted-foreground)]">Volume</p>
+                        <p class="text-sm font-bold tabular-nums">${formatNumber(validatedSnap.volumeKg)} kg</p>
+                      </div>
+                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                        <p class="text-xs text-[var(--muted-foreground)]">Séries</p>
+                        <p class="text-sm font-bold tabular-nums">${validatedSnap.completedSetsTotal}/${validatedSnap.plannedSetsTotal}</p>
+                      </div>
+                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                        <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
+                        <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
+                      </div>
                     </div>
-                    <div class="p-2 rounded-xl bg-[var(--card)]">
-                      <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
-                      <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
+                    ${validatedSnap.cardio ? `
+                      <p class="text-xs font-semibold text-[var(--success)]">✓ Cardio incluído: ${escapeHtml(validatedSnap.cardio.machineLabel)} (${validatedSnap.cardio.minutes} min)</p>
+                    ` : ''}
+                    <div class="flex items-center justify-between gap-2 text-xs pt-1 border-t border-[var(--card-border)] flex-wrap">
+                      <span class="tabular-nums">Reps: <strong>${validatedSnap.actualRepsTotal}</strong> / Meta: <strong>${validatedSnap.targetRepsTotal}</strong></span>
+                      <span class="font-bold px-2 py-0.5 rounded-md ${savedRepBadge.badgeClass}">${savedRepBadge.short}</span>
                     </div>
-                  </div>
-                  <div class="flex items-center justify-between gap-2 text-xs pt-1 border-t border-[var(--card-border)] flex-wrap">
-                    <span class="tabular-nums">Reps: <strong>${validatedSnap.actualRepsTotal}</strong> / Meta: <strong>${validatedSnap.targetRepsTotal}</strong></span>
-                    <span class="font-bold px-2 py-0.5 rounded-md ${savedRepBadge.badgeClass}">${savedRepBadge.short}</span>
-                  </div>
+                  `}
                   <p class="text-xs text-[var(--muted-foreground)]">
                     ${persistedOk ? '✓ Persistido no armazenamento local (localStorage).' : 'Salvo em memória desta sessão (storage indisponível).'}
                   </p>
@@ -3586,11 +4115,19 @@
             } else if (val === 'custom') {
               state.homeCustomSubChoice = '';
               state.homeLoadedWorkoutId = '';
+            } else if (val === 'CARDIO') {
+              state.homeLoadedWorkoutId = 'CARDIO';
+              state.homeCustomSubChoice = '';
+              log.activeWorkoutId = 'CARDIO';
+              log.activeBlock = 'cardio';
+              saveActiveSession();
+              showToast('Dia Só de Cardio carregado!');
             } else {
               state.homeLoadedWorkoutId = val;
               log.activeWorkoutId = val;
               log.activeBlock = state.workouts[val].block;
               log.selectedExerciseIdx = 0;
+              saveActiveSession();
               showToast(`${state.workouts[val].name} — Ordem Oficial carregada!`);
             }
             render();
@@ -3642,24 +4179,59 @@
               if (exObj) openExerciseVideoSheet(exObj);
             };
           });
+
+          bindCardioEvents(uid, state.homeLoadedWorkoutId === 'CARDIO');
         }
 
         if (state.activeTab === 'treinar') {
           const uid = getEffectiveUserId();
           const { log, workoutMeta, userWorkoutData } = getActiveWorkoutContext(uid);
-          const editCustEmpty = document.getElementById('btn-treinar-edit-custom');
-          if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
-            if (editCustEmpty) editCustEmpty.onclick = openCustomWorkoutBuilder;
-            document.querySelectorAll('[data-select-workout]').forEach((btn) => {
-              btn.onclick = () => {
-                const wid = btn.dataset.selectWorkout;
-                log.activeWorkoutId = wid;
-                log.activeBlock = wid === 'CUSTOM' ? 'custom' : state.workouts[wid].block;
-                log.selectedExerciseIdx = 0;
+
+          document.querySelectorAll('[data-switch-user]').forEach((btn) => {
+            btn.onclick = () => {
+              state.activeUserId = btn.dataset.switchUser;
+              render();
+              const u = state.group.members.find((m) => m.id === state.activeUserId);
+              showToast(`Inspecionando: ${u ? u.name : ''}`);
+            };
+          });
+
+          document.querySelectorAll('[data-select-block]').forEach((btn) => {
+            btn.onclick = () => {
+              const bId = btn.dataset.selectBlock;
+              log.activeBlock = bId;
+              if (bId === 'cardio') {
+                log.activeWorkoutId = 'CARDIO';
                 saveActiveSession();
                 render();
-              };
-            });
+                return;
+              }
+              const firstInBlock = Object.values(state.workouts).find((w) => w.block === bId);
+              if (firstInBlock && (log.activeWorkoutId === 'CUSTOM' || log.activeWorkoutId === 'CARDIO' || !state.workouts[log.activeWorkoutId] || state.workouts[log.activeWorkoutId].block !== bId)) {
+                log.activeWorkoutId = firstInBlock.id;
+                log.selectedExerciseIdx = 0;
+              }
+              saveActiveSession();
+              render();
+            };
+          });
+
+          document.querySelectorAll('[data-select-workout]').forEach((btn) => {
+            btn.onclick = () => {
+              const wid = btn.dataset.selectWorkout;
+              log.activeWorkoutId = wid;
+              log.activeBlock = wid === 'CUSTOM' ? 'custom' : (wid === 'CARDIO' ? 'cardio' : state.workouts[wid].block);
+              log.selectedExerciseIdx = 0;
+              saveActiveSession();
+              render();
+            };
+          });
+
+          bindCardioEvents(uid, log.activeWorkoutId === 'CARDIO');
+
+          const editCustEmpty = document.getElementById('btn-treinar-edit-custom');
+          if (log.activeWorkoutId === 'CARDIO' || !userWorkoutData || userWorkoutData.exercises.length === 0) {
+            if (editCustEmpty) editCustEmpty.onclick = openCustomWorkoutBuilder;
             return;
           }
           const ex = userWorkoutData.exercises[Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1)];
@@ -3699,36 +4271,7 @@
           const exVideoBtn = document.getElementById('btn-open-ex-video');
           if (exVideoBtn) exVideoBtn.onclick = () => openExerciseVideoSheet(ex);
 
-          document.querySelectorAll('[data-switch-user]').forEach((btn) => {
-            btn.onclick = () => {
-              state.activeUserId = btn.dataset.switchUser;
-              render();
-              const u = state.group.members.find((m) => m.id === state.activeUserId);
-              showToast(`Inspecionando: ${u ? u.name : ''}`);
-            };
-          });
-
-          document.querySelectorAll('[data-select-block]').forEach((btn) => {
-            btn.onclick = () => {
-              log.activeBlock = btn.dataset.selectBlock;
-              const firstInBlock = Object.values(state.workouts).find((w) => w.block === log.activeBlock);
-              if (firstInBlock && (log.activeWorkoutId === 'CUSTOM' || state.workouts[log.activeWorkoutId].block !== log.activeBlock)) {
-                log.activeWorkoutId = firstInBlock.id;
-                log.selectedExerciseIdx = 0;
-              }
-              render();
-            };
-          });
-
-          document.querySelectorAll('[data-select-workout]').forEach((btn) => {
-            btn.onclick = () => {
-              const wid = btn.dataset.selectWorkout;
-              log.activeWorkoutId = wid;
-              log.activeBlock = wid === 'CUSTOM' ? 'custom' : state.workouts[wid].block;
-              log.selectedExerciseIdx = 0;
-              render();
-            };
-          });
+          // Block and workout switcher handlers bound above before CARDIO/CUSTOM early return
 
           document.querySelectorAll('[data-select-ex]').forEach((btn) => {
             btn.onclick = () => { log.selectedExerciseIdx = Number(btn.dataset.selectEx); render(); };
