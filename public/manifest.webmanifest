@@ -1,0 +1,10 @@
+{
+  "name": "Automate Team App (TEAM GYM) Beta",
+  "short_name": "Automate Team",
+  "description": "Versão Build Beta (até 4 usuários simultâneos) — 9 treinos, 74 exercícios, timer automático universal e vídeos de referência.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0f10",
+  "theme_color": "#b42335",
+  "orientation": "portrait"
+}
