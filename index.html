@@ -6,6 +6,9 @@
   <title>Automate Gym — Build Beta • by Automate Team</title>
   <meta name="description" content="Automate Gym (criado pela Automate Team) em Dark Mode + Crimson com 9 treinos oficiais (74 exercícios), usuários ilimitados, compartilhamento exclusivo Master, timer automático universal e vídeos de referência." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <style>
     body {
       font-family: 'Montserrat', 'Rajdhani', 'Segoe UI', 'SF Pro Display', system-ui, -apple-system, sans-serif;
@@ -120,6 +123,17 @@
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          id="btn-header-account"
+          type="button"
+          class="h-10 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+          aria-label="Conta Google"
+          title="Conta Google / Nuvem"
+        >
+          <span class="w-2 h-2 rounded-full bg-[var(--muted-foreground)] shrink-0"></span>
+          <span>Entrar</span>
+        </button>
+
         <button
           id="btn-header-theme"
           type="button"
@@ -587,12 +601,23 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.0.0-beta.2',
+          version: 'v1.1.0-cloud',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
           liveConnected: false
         },
+        cloudAuth: {
+          sdkAvailable: false,
+          initialized: false,
+          loading: false,
+          user: null,
+          syncStatus: 'local',
+          lastSyncLabel: '',
+          errorMsg: ''
+        },
+        cloudUsers: [],
+        cloudUsersError: '',
         calendarYear: new Date().getFullYear(),
         calendarMonth: new Date().getMonth(),
         selectedCalendarDate: getTodayIso(),
@@ -938,6 +963,12 @@
           notes: (typeof src.notes === 'string') ? src.notes.trim() : '',
           exercisesSnapshot
         };
+        if (typeof src.ownerUid === 'string' && src.ownerUid.trim()) {
+          normalized.ownerUid = src.ownerUid.trim();
+        }
+        if (typeof src.ownerEmail === 'string' && src.ownerEmail.trim()) {
+          normalized.ownerEmail = src.ownerEmail.trim();
+        }
         return JSON.parse(JSON.stringify(normalized));
       }
 
@@ -959,9 +990,24 @@
       }
 
       function saveHistorySnapshots() {
-        const sanitized = state.historyEntries.map((h) => normalizeSnapshotEntry(h));
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        const sanitized = state.historyEntries.map((h) => {
+          const norm = normalizeSnapshotEntry(h);
+          if (cu && cu.uid) {
+            norm.ownerUid = norm.ownerUid || cu.uid;
+            norm.ownerEmail = norm.ownerEmail || cu.email || '';
+            if (cu.displayName && (!norm.userName || norm.userName === 'Atleta')) {
+              norm.userName = cu.displayName;
+            }
+          }
+          return norm;
+        });
         state.historyEntries = sanitized;
-        return safeWriteStorage(STORAGE_KEYS.snapshots, sanitized);
+        const ok = safeWriteStorage(STORAGE_KEYS.snapshots, sanitized);
+        if (cu && cu.uid) {
+          pushCloudSnapshots(sanitized);
+        }
+        return ok;
       }
 
       function saveVideoUrls() {
@@ -1041,6 +1087,10 @@
       }
 
       function getCurrentDisplayName() {
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        if (cu && cu.displayName) {
+          return cu.isMaster ? `${cu.displayName} (Master)` : cu.displayName;
+        }
         if (state.accountRole === 'master') return 'Thiago Bento (Master)';
         return (state.athleteProfile && state.athleteProfile.name && state.athleteProfile.name.trim()) ? state.athleteProfile.name.trim() : 'Atleta';
       }
@@ -1055,21 +1105,34 @@
         return log.workoutCardio;
       }
 
-      function saveActiveSession() {
+      function buildCompactActiveSessionPayload() {
         const myLog = state.userLogs.me;
-        if (!myLog) return;
-        safeWriteStorage(STORAGE_KEYS.activeSession, {
+        if (!myLog) return null;
+        return stripUndefined({
           sessionDate: getTodayIso(),
+          updatedAt: Date.now(),
           activeBlock: myLog.activeBlock,
           activeWorkoutId: myLog.activeWorkoutId,
           selectedExerciseIdx: myLog.selectedExerciseIdx,
           clockSeconds: myLog.clockSeconds,
-          finishedToday: myLog.finishedToday,
+          finishedToday: Boolean(myLog.finishedToday),
           standaloneCardio: normalizeCardioState(myLog.standaloneCardio),
           workoutCardio: normalizeCardioState(myLog.workoutCardio),
           customExercises: (myLog.workouts && myLog.workouts.CUSTOM && Array.isArray(myLog.workouts.CUSTOM.exercises)) ? myLog.workouts.CUSTOM.exercises : [],
           workouts: myLog.workouts
         });
+      }
+
+      function saveActiveSession() {
+        const myLog = state.userLogs.me;
+        if (!myLog) return;
+        const payload = buildCompactActiveSessionPayload();
+        if (payload) {
+          safeWriteStorage(STORAGE_KEYS.activeSession, payload);
+          if (state.cloudAuth && state.cloudAuth.user && state.cloudAuth.user.uid) {
+            pushCloudActiveSession(false);
+          }
+        }
       }
 
       function broadcastBetaSync(eventType) {
@@ -1091,6 +1154,9 @@
             ts: Date.now()
           };
           if (betaBroadcast) betaBroadcast.postMessage(payload);
+          if (state.cloudAuth && state.cloudAuth.user && state.cloudAuth.user.uid) {
+            pushCloudActiveSession(true);
+          }
           if (hasLiveBackendApi() && typeof fetch === 'function') {
             fetch(`/api/room/${encodeURIComponent(state.group.code)}/sync`, {
               method: 'POST',
@@ -1137,6 +1203,570 @@
             }
           }
         } catch (err) {}
+      }
+
+      // -------------------- FIREBASE CLOUD AUTH & REALTIME DATABASE SYNC --------------------
+      const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyCfFvQTKqQUriXyvETbTc1TKQYe1kjRBiM",
+        authDomain: "automate-gym-5460d.firebaseapp.com",
+        databaseURL: "https://automate-gym-5460d-default-rtdb.firebaseio.com",
+        projectId: "automate-gym-5460d",
+        storageBucket: "automate-gym-5460d.firebasestorage.app",
+        messagingSenderId: "220592106233",
+        appId: "1:220592106233:web:012a4dec6e0c6e36631028",
+        measurementId: "G-LEX361N3Q3"
+      };
+      const MASTER_EMAIL = 'thiagobentto@gmail.com';
+
+      let fbApp = null;
+      let fbAuth = null;
+      let fbDb = null;
+      let fbMySnapsRef = null;
+      let fbAllUsersRef = null;
+      let fbSessionDebounce = null;
+      let fbHydrating = false;
+
+      function isMasterEmail(email) {
+        return String(email || '').trim().toLowerCase() === MASTER_EMAIL;
+      }
+
+      function sanitizeRtdbKey(key) {
+        return String(key || ('id_' + Date.now())).replace(/[.#$\[\]\/]/g, '_');
+      }
+
+      function stripUndefined(obj) {
+        try {
+          return JSON.parse(JSON.stringify(obj));
+        } catch (err) {
+          return null;
+        }
+      }
+
+      function getInitials(name) {
+        const clean = String(name || 'Atleta').trim();
+        if (!clean) return 'AT';
+        const parts = clean.split(/\s+/).filter(Boolean);
+        if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+        return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+      }
+
+      function formatDateTimePtBr(ts) {
+        const d = ts ? new Date(Number(ts)) : new Date();
+        if (Number.isNaN(d.getTime())) return '';
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mi = String(d.getMinutes()).padStart(2, '0');
+        return `${dd}/${mm}/${yyyy} ${hh}:${mi}`;
+      }
+
+      function formatShortDateTimePtBr(ts) {
+        const d = ts ? new Date(Number(ts)) : new Date();
+        if (Number.isNaN(d.getTime())) return '';
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mi = String(d.getMinutes()).padStart(2, '0');
+        return `${dd}/${mm} ${hh}:${mi}`;
+      }
+
+      function detachCloudListeners() {
+        try {
+          if (fbMySnapsRef) { fbMySnapsRef.off(); fbMySnapsRef = null; }
+        } catch (err) {}
+        try {
+          if (fbAllUsersRef) { fbAllUsersRef.off(); fbAllUsersRef = null; }
+        } catch (err) {}
+        if (fbSessionDebounce) {
+          clearTimeout(fbSessionDebounce);
+          fbSessionDebounce = null;
+        }
+      }
+
+      function mapFirebaseAuthError(err) {
+        const code = (err && err.code) ? String(err.code) : '';
+        if (code === 'auth/unauthorized-domain') {
+          return 'Domínio não autorizado no Firebase. Adicione thiagobentto-cell.github.io em Authentication → Configurações → Domínios autorizados.';
+        }
+        if (code === 'auth/popup-closed-by-user') {
+          return 'Login cancelado antes de concluir.';
+        }
+        if (code === 'auth/network-request-failed') {
+          return 'Sem conexão com a internet para autenticar com o Google.';
+        }
+        if (code === 'auth/operation-not-allowed') {
+          return 'Login Google não ativado no Firebase. Ative em Authentication → Provedores de login → Google.';
+        }
+        return (err && err.message) ? `Falha no login Google: ${err.message}` : 'Não foi possível entrar com a Conta Google.';
+      }
+
+      function buildCloudLiveStatusPayload() {
+        const myLog = state.userLogs.me;
+        if (!myLog) return null;
+        const st = computeUserStats('me');
+        const isCardio = st.workoutMeta.id === 'CARDIO';
+        const cBucket = normalizeCardioState(isCardio ? myLog.standaloneCardio : myLog.workoutCardio);
+        const cLabel = getCardioMachineLabel(cBucket.machine, cBucket.customMachine);
+        const now = Date.now();
+        return stripUndefined({
+          date: getTodayIso(),
+          workoutId: st.workoutMeta.id,
+          workoutName: st.workoutMeta.name,
+          doneSets: isCardio ? 0 : st.doneSets,
+          totalSets: isCardio ? 0 : st.totalSets,
+          volumeKg: isCardio ? 0 : Math.round(st.totalVolume),
+          pct: isCardio ? (cBucket.done ? 100 : 0) : st.pct,
+          finishedToday: Boolean(myLog.finishedToday),
+          cardioEnabled: isCardio ? true : Boolean(cBucket.enabledInWorkout),
+          cardioMachine: cLabel,
+          cardioMinutes: cBucket.minutes,
+          cardioDone: Boolean(cBucket.done),
+          clockSeconds: Math.round(toFiniteNumber(myLog.clockSeconds, 0)),
+          updatedAt: now,
+          updatedLabel: formatShortDateTimePtBr(now)
+        });
+      }
+
+      function setCloudSyncState(status, labelOverride) {
+        state.cloudAuth.syncStatus = status;
+        if (status === 'synced') {
+          state.cloudAuth.lastSyncLabel = labelOverride || formatShortDateTimePtBr(Date.now());
+          state.cloudAuth.errorMsg = '';
+        } else if (labelOverride) {
+          state.cloudAuth.errorMsg = labelOverride;
+        }
+        updateHeader();
+      }
+
+      function pushCloudSnapshots(entriesToPush) {
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        if (!fbDb || !cu || !cu.uid || !Array.isArray(entriesToPush) || entriesToPush.length === 0) return;
+        try {
+          setCloudSyncState('syncing');
+          const updates = {};
+          const now = Date.now();
+          entriesToPush.forEach((raw) => {
+            const norm = normalizeSnapshotEntry(raw);
+            norm.ownerUid = cu.uid;
+            norm.ownerEmail = cu.email || '';
+            norm.userName = cu.displayName || norm.userName || 'Atleta';
+            const key = sanitizeRtdbKey(norm.id);
+            updates[`users/${cu.uid}/snapshots/${key}`] = stripUndefined(norm);
+          });
+          updates[`users/${cu.uid}/profile/lastSeenAt`] = now;
+          updates[`users/${cu.uid}/profile/lastSeenLabel`] = formatDateTimePtBr(now);
+          const livePayload = buildCloudLiveStatusPayload();
+          if (livePayload) updates[`users/${cu.uid}/liveStatus`] = livePayload;
+
+          fbDb.ref().update(updates).then(() => {
+            setCloudSyncState('synced');
+          }).catch((err) => {
+            setCloudSyncState('error', err && err.message ? err.message : 'Erro ao sincronizar histórico na nuvem.');
+          });
+        } catch (err) {
+          setCloudSyncState('error', 'Erro inesperado ao salvar histórico na nuvem.');
+        }
+      }
+
+      function pushCloudActiveSession(immediate) {
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        if (!fbDb || !cu || !cu.uid) return;
+        const doWrite = () => {
+          fbSessionDebounce = null;
+          const activeNow = state.cloudAuth && state.cloudAuth.user;
+          if (!fbDb || !activeNow || !activeNow.uid) return;
+          try {
+            const now = Date.now();
+            const sessionPayload = buildCompactActiveSessionPayload();
+            const livePayload = buildCloudLiveStatusPayload();
+            const updates = {};
+            updates[`users/${activeNow.uid}/profile/lastSeenAt`] = now;
+            updates[`users/${activeNow.uid}/profile/lastSeenLabel`] = formatDateTimePtBr(now);
+            if (sessionPayload) updates[`users/${activeNow.uid}/activeSession`] = sessionPayload;
+            if (livePayload) updates[`users/${activeNow.uid}/liveStatus`] = livePayload;
+            setCloudSyncState('syncing');
+            fbDb.ref().update(updates).then(() => {
+              setCloudSyncState('synced');
+            }).catch((err) => {
+              setCloudSyncState('error', err && err.message ? err.message : 'Erro ao sincronizar sessão na nuvem.');
+            });
+          } catch (err) {}
+        };
+        if (fbSessionDebounce) {
+          clearTimeout(fbSessionDebounce);
+          fbSessionDebounce = null;
+        }
+        if (immediate) doWrite();
+        else fbSessionDebounce = setTimeout(doWrite, 800);
+      }
+
+      function countActiveWorkoutProgress(sess) {
+        if (!sess || typeof sess !== 'object') return 0;
+        let count = 0;
+        if (sess.workouts && typeof sess.workouts === 'object') {
+          Object.keys(sess.workouts).forEach((wid) => {
+            const w = sess.workouts[wid];
+            if (w && Array.isArray(w.exercises)) {
+              w.exercises.forEach((ex) => {
+                if (ex && Array.isArray(ex.sets)) {
+                  count += ex.sets.filter((s) => s && s.done).length;
+                }
+              });
+            }
+          });
+        }
+        if (sess.standaloneCardio && sess.standaloneCardio.done) count += 1;
+        if (sess.workoutCardio && sess.workoutCardio.done) count += 1;
+        return count;
+      }
+
+      function applyCloudActiveSessionToLocal(cloudSess) {
+        if (!cloudSess || typeof cloudSess !== 'object' || !state.userLogs.me) return;
+        const myLog = state.userLogs.me;
+        if (Array.isArray(cloudSess.customExercises) && cloudSess.customExercises.length > 0 && myLog.workouts.CUSTOM && myLog.workouts.CUSTOM.exercises.length === 0) {
+          myLog.workouts.CUSTOM.exercises = cloudSess.customExercises.map((ex) => ({
+            ...ex,
+            sets: Array.isArray(ex.sets) ? ex.sets.map((s) => ({ ...s, done: false })) : []
+          }));
+        }
+        if (cloudSess.sessionDate === getTodayIso() && cloudSess.workouts) {
+          myLog.activeBlock = cloudSess.activeBlock || myLog.activeBlock;
+          myLog.activeWorkoutId = cloudSess.activeWorkoutId || myLog.activeWorkoutId;
+          myLog.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(cloudSess.selectedExerciseIdx, 0)));
+          myLog.clockSeconds = Math.max(0, Math.round(toFiniteNumber(cloudSess.clockSeconds, 0)));
+          myLog.finishedToday = Boolean(cloudSess.finishedToday);
+          if (cloudSess.standaloneCardio) myLog.standaloneCardio = normalizeCardioState(cloudSess.standaloneCardio);
+          if (cloudSess.workoutCardio) myLog.workoutCardio = normalizeCardioState(cloudSess.workoutCardio);
+          Object.keys(cloudSess.workouts).forEach((wid) => {
+            if (myLog.workouts[wid] && cloudSess.workouts[wid] && Array.isArray(cloudSess.workouts[wid].exercises)) {
+              myLog.workouts[wid] = cloudSess.workouts[wid];
+            }
+          });
+          syncHomeWithWorkout(myLog.activeWorkoutId);
+          safeWriteStorage(STORAGE_KEYS.activeSession, stripUndefined(cloudSess));
+        }
+      }
+
+      function subscribeMasterCloudUsers() {
+        if (!fbDb) return;
+        try {
+          if (fbAllUsersRef) { fbAllUsersRef.off(); fbAllUsersRef = null; }
+        } catch (err) {}
+        fbAllUsersRef = fbDb.ref('users');
+        fbAllUsersRef.on('value', (snap) => {
+          state.cloudUsersError = '';
+          const val = snap && snap.val ? snap.val() : null;
+          const todayIso = getTodayIso();
+          const list = [];
+          if (val && typeof val === 'object') {
+            Object.keys(val).forEach((uid) => {
+              const node = val[uid] || {};
+              const prof = node.profile || {};
+              const live = node.liveStatus || null;
+              const sess = node.activeSession || null;
+              const snapsObj = (node.snapshots && typeof node.snapshots === 'object') ? node.snapshots : {};
+              const snapshotsList = Object.keys(snapsObj)
+                .map((k) => normalizeSnapshotEntry({ ...snapsObj[k], ownerUid: uid, ownerEmail: prof.email || '' }))
+                .sort((a, b) => {
+                  const cmp = String(b.date || '').localeCompare(String(a.date || ''));
+                  if (cmp !== 0) return cmp;
+                  return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
+                });
+              const totalVolumeKg = snapshotsList.reduce((acc, s) => acc + (s.workoutId === 'CARDIO' ? 0 : toFiniteNumber(s.volumeKg, 0)), 0);
+              const totalCardioMin = snapshotsList.reduce((acc, s) => acc + getSnapshotCardioMinutes(s), 0);
+              const lastSnap = snapshotsList[0] || null;
+              const isMasterUser = Boolean(prof.isMaster) || isMasterEmail(prof.email);
+              const activeToday = Boolean((live && live.date === todayIso && (live.doneSets > 0 || live.cardioDone || live.finishedToday)) || snapshotsList.some((s) => s.date === todayIso));
+              const email = String(prof.email || '').trim();
+              const name = String(prof.name || (email ? email.split('@')[0] : 'Atleta')).trim();
+              const lastSeenAt = Math.max(
+                toFiniteNumber(prof.lastSeenAt, 0),
+                toFiniteNumber(live && live.updatedAt, 0),
+                toFiniteNumber(sess && sess.updatedAt, 0)
+              );
+              list.push({
+                uid,
+                name,
+                initials: getInitials(name),
+                email,
+                photoURL: String(prof.photoURL || ''),
+                isMaster: isMasterUser,
+                lastSeenAt,
+                lastSeenLabel: lastSeenAt ? formatShortDateTimePtBr(lastSeenAt) : (prof.lastSeenLabel || '—'),
+                liveStatus: live,
+                activeSession: sess,
+                snapshotsList,
+                lastSnap,
+                totalSessions: snapshotsList.length,
+                totalVolumeKg,
+                totalCardioMin,
+                activeToday
+              });
+            });
+          }
+          list.sort((a, b) => {
+            if (a.activeToday !== b.activeToday) return a.activeToday ? -1 : 1;
+            return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+          });
+          state.cloudUsers = list;
+          if (state.activeTab === 'admin') render();
+        }, (err) => {
+          const code = err && err.code ? String(err.code) : '';
+          if (code === 'PERMISSION_DENIED' || String(err && err.message || '').toLowerCase().includes('permission')) {
+            state.cloudUsersError = 'Permissão negada no Realtime Database. Atualize as Regras (Rules) do Firebase para permitir leitura de /users ao e-mail thiagobentto@gmail.com.';
+          } else {
+            state.cloudUsersError = (err && err.message) ? `Erro ao ler atletas da nuvem: ${err.message}` : 'Erro ao conectar com o banco de dados na nuvem.';
+          }
+          if (state.activeTab === 'admin') render();
+        });
+      }
+
+      function hydrateAndSyncUserCloudData(fbUser) {
+        if (!fbDb || !fbUser || !fbUser.uid) return;
+        const uid = fbUser.uid;
+        const email = fbUser.email || '';
+        const displayName = fbUser.displayName || (email ? email.split('@')[0] : 'Atleta');
+        const photoURL = fbUser.photoURL || '';
+        const isMaster = isMasterEmail(email);
+        const now = Date.now();
+        fbHydrating = true;
+        setCloudSyncState('syncing');
+
+        fbDb.ref(`users/${uid}`).once('value').then((snap) => {
+          const data = (snap && snap.val && snap.val()) ? snap.val() : {};
+          const existingProfile = data.profile || {};
+          const profilePayload = stripUndefined({
+            uid,
+            name: displayName,
+            email,
+            photoURL,
+            isMaster,
+            firstSeenAt: toFiniteNumber(existingProfile.firstSeenAt, now),
+            lastSeenAt: now,
+            lastSeenLabel: formatDateTimePtBr(now),
+            appVersion: state.betaBuild.version
+          });
+          const rootUpdates = {};
+          rootUpdates[`users/${uid}/profile`] = profilePayload;
+
+          // Two-way snapshot merge
+          const cloudSnapsObj = (data.snapshots && typeof data.snapshots === 'object') ? data.snapshots : {};
+          const cloudSnapsMap = new Map();
+          Object.keys(cloudSnapsObj).forEach((k) => {
+            const norm = normalizeSnapshotEntry({
+              ...cloudSnapsObj[k],
+              userId: 'me',
+              ownerUid: uid,
+              ownerEmail: email,
+              userName: displayName
+            });
+            cloudSnapsMap.set(norm.id, norm);
+          });
+
+          const mergedMap = new Map();
+          cloudSnapsMap.forEach((v, k) => mergedMap.set(k, v));
+
+          let pushedLocalCount = 0;
+          state.historyEntries.forEach((localRaw) => {
+            const normLocal = normalizeSnapshotEntry({
+              ...localRaw,
+              userId: 'me',
+              ownerUid: uid,
+              ownerEmail: email,
+              userName: displayName
+            });
+            if (!mergedMap.has(normLocal.id)) {
+              mergedMap.set(normLocal.id, normLocal);
+              rootUpdates[`users/${uid}/snapshots/${sanitizeRtdbKey(normLocal.id)}`] = stripUndefined(normLocal);
+              pushedLocalCount += 1;
+            }
+          });
+
+          const mergedList = [...mergedMap.values()].sort((a, b) => {
+            const cmp = String(b.date || '').localeCompare(String(a.date || ''));
+            if (cmp !== 0) return cmp;
+            return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
+          });
+          state.historyEntries = mergedList;
+          safeWriteStorage(STORAGE_KEYS.snapshots, mergedList);
+
+          // Today's activeSession restore or upload
+          const localSavedSess = safeReadStorage(STORAGE_KEYS.activeSession);
+          const localProg = countActiveWorkoutProgress(localSavedSess && localSavedSess.sessionDate === getTodayIso() ? localSavedSess : null);
+          const cloudSess = data.activeSession || null;
+          const cloudIsToday = Boolean(cloudSess && cloudSess.sessionDate === getTodayIso());
+          const cloudNewer = cloudIsToday && (localProg === 0 || toFiniteNumber(cloudSess.updatedAt, 0) > toFiniteNumber(localSavedSess && localSavedSess.updatedAt, 0));
+          if (cloudNewer) {
+            applyCloudActiveSessionToLocal(cloudSess);
+          } else {
+            const currentSess = buildCompactActiveSessionPayload();
+            if (currentSess) rootUpdates[`users/${uid}/activeSession`] = currentSess;
+          }
+
+          const liveNow = buildCloudLiveStatusPayload();
+          if (liveNow) rootUpdates[`users/${uid}/liveStatus`] = liveNow;
+
+          return fbDb.ref().update(rootUpdates).then(() => {
+            fbHydrating = false;
+            setCloudSyncState('synced');
+            if (pushedLocalCount > 0) {
+              showToast(`${pushedLocalCount} treino(s) local(is) migrado(s) para sua Conta Google!`);
+            }
+
+            // Real-time listener for own snapshots across devices
+            fbMySnapsRef = fbDb.ref(`users/${uid}/snapshots`);
+            fbMySnapsRef.on('value', (sSnap) => {
+              if (fbHydrating) return;
+              const sVal = sSnap && sSnap.val ? sSnap.val() : null;
+              if (!sVal || typeof sVal !== 'object') return;
+              const freshList = Object.keys(sVal).map((k) => normalizeSnapshotEntry({
+                ...sVal[k],
+                userId: 'me',
+                ownerUid: uid,
+                ownerEmail: email,
+                userName: displayName
+              })).sort((a, b) => {
+                const cmp = String(b.date || '').localeCompare(String(a.date || ''));
+                if (cmp !== 0) return cmp;
+                return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
+              });
+              state.historyEntries = freshList;
+              safeWriteStorage(STORAGE_KEYS.snapshots, freshList);
+              if (state.activeTab === 'hoje' || state.activeTab === 'historico') render();
+            });
+
+            if (isMaster) {
+              subscribeMasterCloudUsers();
+            }
+            render();
+          });
+        }).catch((err) => {
+          fbHydrating = false;
+          setCloudSyncState('error', err && err.message ? err.message : 'Erro ao sincronizar dados com a nuvem.');
+          if (isMaster) subscribeMasterCloudUsers();
+          render();
+        });
+      }
+
+      function onCloudAuthStateChanged(fbUser) {
+        detachCloudListeners();
+        state.cloudAuth.initialized = true;
+        state.cloudAuth.loading = false;
+
+        if (!fbUser) {
+          state.cloudAuth.user = null;
+          state.cloudAuth.syncStatus = 'local';
+          state.cloudUsers = [];
+          state.cloudUsersError = '';
+          render();
+          return;
+        }
+
+        const email = fbUser.email || '';
+        const isMaster = isMasterEmail(email);
+        const displayName = fbUser.displayName || (email ? email.split('@')[0] : 'Atleta');
+        state.cloudAuth.user = {
+          uid: fbUser.uid,
+          email,
+          displayName,
+          photoURL: fbUser.photoURL || '',
+          isMaster
+        };
+        state.cloudAuth.errorMsg = '';
+        state.athleteProfile.name = displayName.slice(0, 40);
+        safeWriteStorage(STORAGE_KEYS.profile, { name: state.athleteProfile.name });
+
+        if (isMaster) {
+          state.accountRole = 'master';
+          state.masterAuth.unlocked = true;
+          safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: true });
+        }
+
+        render();
+        hydrateAndSyncUserCloudData(fbUser);
+      }
+
+      function signInWithGoogle() {
+        if (!fbAuth || typeof firebase === 'undefined' || !firebase.auth) {
+          const msg = 'SDK do Google Firebase não carregou. Verifique sua conexão e recarregue a página.';
+          state.cloudAuth.errorMsg = msg;
+          showToast(msg);
+          render();
+          return;
+        }
+        state.cloudAuth.loading = true;
+        state.cloudAuth.errorMsg = '';
+        render();
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        fbAuth.signInWithPopup(provider).catch((err) => {
+          const code = err && err.code ? String(err.code) : '';
+          if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/cancelled-popup-request') {
+            return fbAuth.signInWithRedirect(provider).catch((rErr) => {
+              state.cloudAuth.loading = false;
+              const rMsg = mapFirebaseAuthError(rErr);
+              state.cloudAuth.errorMsg = rMsg;
+              showToast(rMsg);
+              render();
+            });
+          }
+          state.cloudAuth.loading = false;
+          const msg = mapFirebaseAuthError(err);
+          state.cloudAuth.errorMsg = msg;
+          showToast(msg);
+          render();
+        });
+      }
+
+      function signOutGoogle() {
+        detachCloudListeners();
+        const wasMasterGoogle = Boolean(state.cloudAuth.user && state.cloudAuth.user.isMaster);
+        if (fbAuth && typeof fbAuth.signOut === 'function') {
+          fbAuth.signOut().catch(() => {});
+        }
+        state.cloudAuth.user = null;
+        state.cloudAuth.syncStatus = 'local';
+        state.cloudAuth.lastSyncLabel = '';
+        state.cloudAuth.errorMsg = '';
+        state.cloudUsers = [];
+        state.cloudUsersError = '';
+        if (wasMasterGoogle) {
+          state.accountRole = 'user';
+          state.masterAuth.unlocked = false;
+          state.activeUserId = 'me';
+          safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
+        }
+        closeSheet();
+        render();
+        showToast('Desconectado da Conta Google.');
+      }
+
+      function initFirebaseCloud() {
+        try {
+          if (typeof firebase === 'undefined' || !firebase.initializeApp) {
+            state.cloudAuth.sdkAvailable = false;
+            return;
+          }
+          state.cloudAuth.sdkAvailable = true;
+          fbApp = (firebase.apps && firebase.apps.length > 0) ? firebase.apps[0] : firebase.initializeApp(FIREBASE_CONFIG);
+          fbAuth = firebase.auth();
+          fbDb = firebase.database();
+          if (typeof fbAuth.getRedirectResult === 'function') {
+            fbAuth.getRedirectResult().catch((err) => {
+              if (err && err.code && err.code !== 'auth/null-user') {
+                const msg = mapFirebaseAuthError(err);
+                state.cloudAuth.errorMsg = msg;
+                showToast(msg);
+                render();
+              }
+            });
+          }
+          fbAuth.onAuthStateChanged(onCloudAuthStateChanged);
+        } catch (err) {
+          state.cloudAuth.sdkAvailable = false;
+          state.cloudAuth.errorMsg = 'Falha ao inicializar nuvem Firebase.';
+        }
       }
 
       function loadPersistedData() {
@@ -1488,9 +2118,31 @@
       function updateHeader() {
         const sub = document.getElementById('header-subtitle');
         const shareBtn = document.getElementById('btn-header-share');
+        const accBtn = document.getElementById('btn-header-account');
         const isMaster = state.accountRole === 'master';
+        const cu = state.cloudAuth && state.cloudAuth.user;
         if (sub) {
-          sub.textContent = isMaster ? 'by Automate Team • Conta Master' : 'by Automate Team';
+          if (cu && cu.isMaster) {
+            sub.textContent = state.cloudAuth.syncStatus === 'syncing' ? 'Master • Sincronizando...' : 'by Automate Team • Master Nuvem';
+          } else if (cu) {
+            sub.textContent = state.cloudAuth.syncStatus === 'syncing' ? 'Sincronizando na nuvem...' : 'by Automate Team • Nuvem Google';
+          } else {
+            sub.textContent = isMaster ? 'by Automate Team • Conta Master' : 'by Automate Team';
+          }
+        }
+        if (accBtn) {
+          if (cu) {
+            const dotClass = state.cloudAuth.syncStatus === 'error'
+              ? 'bg-[var(--error)]'
+              : (state.cloudAuth.syncStatus === 'syncing' ? 'bg-[var(--warning)]' : 'bg-[var(--success)]');
+            accBtn.className = 'h-10 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer';
+            accBtn.innerHTML = `<span class="w-2 h-2 rounded-full ${dotClass} shrink-0"></span><span class="truncate max-w-[64px]">${escapeHtml(getInitials(cu.displayName))}</span>`;
+            accBtn.title = `${cu.displayName} (${cu.email})`;
+          } else {
+            accBtn.className = 'h-10 px-2.5 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer';
+            accBtn.innerHTML = `<span class="w-2 h-2 rounded-full bg-[var(--muted-foreground)] shrink-0"></span><span>Entrar</span>`;
+            accBtn.title = 'Entrar com Conta Google para sincronizar na nuvem';
+          }
         }
         if (shareBtn) {
           shareBtn.classList.toggle('hidden', !isMaster);
@@ -2130,6 +2782,52 @@
             </div>
             ${getCircuitDividerSvg()}
           </div>
+
+          <!-- Cloud Google Account Card -->
+          ${(() => {
+            const cu = state.cloudAuth && state.cloudAuth.user;
+            if (!cu) {
+              return `
+                <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3.5 space-y-2.5 shadow-sm">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 space-y-0.5">
+                      <p class="text-xs font-bold text-[var(--foreground)]">Sincronização na Nuvem (Conta Google)</p>
+                      <p class="text-xs text-[var(--muted-foreground)] leading-snug">Entre com sua Conta Google para salvar seus treinos na nuvem, acessar de qualquer celular e sincronizar com o painel Master.</p>
+                    </div>
+                  </div>
+                  ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+                  <button id="btn-home-google-login" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform cursor-pointer disabled:opacity-60">
+                    <span>${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Google'}</span>
+                  </button>
+                </section>
+              `;
+            }
+            const syncLabel = state.cloudAuth.syncStatus === 'syncing'
+              ? 'Sincronizando...'
+              : (state.cloudAuth.syncStatus === 'error' ? 'Erro de sync' : '✓ Nuvem ativa');
+            const syncCls = state.cloudAuth.syncStatus === 'syncing'
+              ? 'soft-warning-bg text-[var(--warning)]'
+              : (state.cloudAuth.syncStatus === 'error' ? 'soft-error-bg text-[var(--error)]' : 'soft-success-bg text-[var(--success)]');
+            return `
+              <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full soft-primary-bg text-[var(--primary)] flex items-center justify-center text-xs font-bold shrink-0">
+                    ${escapeHtml(getInitials(cu.displayName))}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-bold text-[var(--foreground)] truncate">${escapeHtml(cu.displayName)}</span>
+                      <span class="text-xs font-bold px-1.5 py-0.5 rounded ${syncCls}">${syncLabel}</span>
+                    </div>
+                    <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(cu.email)}</p>
+                  </div>
+                </div>
+                <button id="btn-home-open-account" type="button" class="h-9 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] shrink-0 cursor-pointer">
+                  Conta
+                </button>
+              </section>
+            `;
+          })()}
 
           <!-- Workout On-Demand Selector Card (Right at Start) -->
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
@@ -2862,8 +3560,11 @@
         `;
       }
 
-      // -------------------- TAB 4: PAINEL ADMINISTRATIVO (EXCLUSIVO CONTA MASTER — GRUPOS AO VIVO) --------------------
+      // -------------------- TAB 4: PAINEL ADMINISTRATIVO (EXCLUSIVO CONTA MASTER — ATLETAS NA NUVEM) --------------------
       function renderAdmin() {
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        const isMasterGoogle = Boolean(cu && cu.isMaster);
+
         if (state.accountRole !== 'master') {
           return `
             <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-5 space-y-4 text-center shadow-sm">
@@ -2882,96 +3583,167 @@
                 <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-md soft-warning-bg text-[var(--warning)]">Acesso Restrito • Exclusivo Master</span>
                 <h2 class="text-base font-bold text-[var(--foreground)]">Painel Administrativo — Conta Master</h2>
                 <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
-                  O <strong>compartilhamento do aplicativo</strong> e o monitoramento de <strong>Grupos ao Vivo</strong> são exclusivos da <strong>Conta Master (Thiago Bento)</strong>.
+                  O <strong>compartilhamento do aplicativo</strong> e o monitoramento de <strong>Atletas na Nuvem</strong> são exclusivos da <strong>Conta Master (Thiago Bento)</strong>.
                 </p>
               </div>
               <div class="space-y-2 text-left">
-                <label for="input-master-pin" class="block text-xs font-semibold text-[var(--muted-foreground)]">PIN da Conta Master</label>
+                <button id="btn-admin-google-master" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer disabled:opacity-60">
+                  ${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Conta Google Master'}
+                </button>
+                <p class="text-xs text-[var(--muted-foreground)] text-center">Reconhecimento automático para <strong>${MASTER_EMAIL}</strong></p>
+              </div>
+              ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+              <div class="pt-3 border-t border-[var(--card-border)] space-y-2 text-left">
+                <label for="input-master-pin" class="block text-xs font-semibold text-[var(--muted-foreground)]">Ou desbloqueie localmente com PIN Master</label>
                 <input id="input-master-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Digite o PIN Master" class="w-full h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] text-center tracking-widest" />
-                <button id="btn-login-master" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-                  Desbloquear Conta Master
+                <button id="btn-login-master" type="button" class="w-full h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-sm font-bold cursor-pointer">
+                  Desbloquear com PIN
                 </button>
               </div>
             </section>
           `;
         }
 
-        const guestMembers = state.group.members.filter((m) => !m.isMaster);
-        const memberRows = guestMembers.length > 0 ? guestMembers.map((m) => {
-          const mStats = computeUserStats(m.id);
-          const statusMsg = mStats.log.finishedToday
-            ? `Concluiu ${mStats.workoutMeta.id} • ${formatNumber(mStats.totalVolume)} kg`
-            : mStats.doneSets > 0
-              ? `${mStats.workoutMeta.id} (${mStats.workoutMeta.name}) • ${mStats.doneSets}/${mStats.totalSets} séries`
-              : `Pronto para ${mStats.workoutMeta.id}`;
+        const todayIso = getTodayIso();
+        const cloudUsers = Array.isArray(state.cloudUsers) ? state.cloudUsers : [];
+        const cloudGuests = cloudUsers.filter((u) => !u.isMaster);
+        const cloudMaster = cloudUsers.find((u) => u.isMaster);
+        const activeTodayCount = cloudGuests.filter((u) => u.activeToday).length;
+        const totalSavedSessionsAll = cloudUsers.reduce((acc, u) => acc + u.totalSessions, 0);
+
+        const renderCloudUserRow = (u) => {
+          const live = u.liveStatus;
+          const liveIsToday = Boolean(live && live.date === todayIso);
+          let statusMsg = 'Sem treino registrado ainda';
+          let pct = 0;
+          let metricRight = '';
+
+          if (liveIsToday && live.workoutId === 'CARDIO' && live.cardioDone) {
+            statusMsg = `Hoje: Cardio (${live.cardioMachine || 'Cardio'}) • ${live.cardioMinutes || 0} min`;
+            pct = 100;
+            metricRight = `100% • ${live.cardioMinutes || 0}m`;
+          } else if (liveIsToday && live.finishedToday) {
+            statusMsg = `Hoje: Concluiu ${live.workoutId} • ${formatNumber(live.volumeKg || 0)} kg${live.cardioDone ? ` + ${live.cardioMinutes}m cardio` : ''}`;
+            pct = 100;
+            metricRight = `100% • ${formatNumber(live.volumeKg || 0)} kg`;
+          } else if (liveIsToday && live.doneSets > 0) {
+            statusMsg = `Hoje: ${live.workoutId} • ${live.doneSets}/${live.totalSets} séries${live.cardioDone ? ` + ${live.cardioMinutes}m cardio` : ''}`;
+            pct = Math.min(100, Math.max(0, Math.round(toFiniteNumber(live.pct, 0))));
+            metricRight = `${pct}% • ${formatNumber(live.volumeKg || 0)} kg`;
+          } else if (liveIsToday && live.cardioDone) {
+            statusMsg = `Hoje: Cardio (${live.cardioMachine || 'Cardio'}) • ${live.cardioMinutes || 0} min`;
+            pct = 100;
+            metricRight = `100% • ${live.cardioMinutes || 0}m`;
+          } else if (u.lastSnap) {
+            const snapDesc = u.lastSnap.workoutId === 'CARDIO'
+              ? `Cardio ${u.lastSnap.durationMin}m`
+              : `${u.lastSnap.workoutId} • ${formatNumber(u.lastSnap.volumeKg)} kg`;
+            statusMsg = `Último: ${u.lastSnap.date} (${snapDesc})`;
+            pct = 0;
+            metricRight = `${u.totalSessions} sess.`;
+          }
 
           return `
             <div class="py-3 border-b border-[var(--card-border)] last:border-b-0 space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-9 h-9 rounded-full ${mStats.pct === 100 ? 'soft-success-bg text-[var(--success)]' : 'soft-primary-bg text-[var(--primary)]'} flex items-center justify-center text-xs font-bold shrink-0">
-                    ${m.initials}
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-start gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-full ${u.activeToday ? 'soft-success-bg text-[var(--success)]' : 'soft-primary-bg text-[var(--primary)]'} flex items-center justify-center text-xs font-bold shrink-0">
+                    ${escapeHtml(u.initials)}
                   </div>
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-sm font-semibold text-[var(--foreground)] truncate">${m.name}</span>
-                      <span class="text-xs px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] font-bold">${mStats.workoutMeta.id}</span>
+                      <span class="text-sm font-semibold text-[var(--foreground)] truncate">${escapeHtml(u.name)}</span>
+                      <span class="text-xs px-1.5 py-0.5 rounded font-bold ${u.isMaster ? 'soft-primary-bg text-[var(--primary)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${u.isMaster ? 'Master' : 'Atleta'}</span>
+                      ${u.activeToday ? '<span class="text-xs px-1.5 py-0.5 rounded soft-success-bg text-[var(--success)] font-bold">Hoje</span>' : ''}
                     </div>
-                    <p class="text-xs text-[var(--muted-foreground)] truncate">${statusMsg}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(u.email || 'Sem e-mail')}</p>
+                    <p class="text-xs text-[var(--muted-foreground)]">Visto: ${escapeHtml(u.lastSeenLabel)} • ${u.totalSessions} treino(s) salvo(s)</p>
+                    <p class="text-xs text-[var(--foreground)] font-medium mt-0.5">${escapeHtml(statusMsg)}</p>
                   </div>
                 </div>
-
-                <div class="flex items-center gap-1 shrink-0">
-                  <button data-react-member="${m.id}:🔥" type="button" class="h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold flex items-center gap-1 cursor-pointer">
-                    <span>🔥</span><span class="tabular-nums">${m.reactions}</span>
-                  </button>
-                  <button data-inspect-member="${m.id}" type="button" class="h-8 px-2 rounded-lg soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">Abrir</button>
-                  ${!m.isMe ? `<button data-remove-member="${m.id}" type="button" class="h-8 px-2 rounded-lg soft-error-bg text-[var(--error)] text-xs font-bold cursor-pointer" title="Remover do grupo">✕</button>` : ''}
-                </div>
+                <button data-cloud-inspect="${escapeHtml(u.uid)}" type="button" class="h-9 px-2.5 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold shrink-0 cursor-pointer">
+                  Ver Dados
+                </button>
               </div>
-
-              ${state.adminSettings.showDetailedMetrics ? `
+              ${state.adminSettings.showDetailedMetrics && liveIsToday ? `
                 <div class="flex items-center gap-2">
                   <div class="flex-1 h-2 rounded-full bg-[var(--content)] overflow-hidden">
-                    <div class="h-full rounded-full ${mStats.pct === 100 ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${mStats.pct}%"></div>
+                    <div class="h-full rounded-full ${pct === 100 ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
                   </div>
-                  <span class="text-xs font-bold tabular-nums shrink-0">${mStats.pct}% • ${formatNumber(mStats.totalVolume)} kg</span>
+                  <span class="text-xs font-bold tabular-nums shrink-0">${escapeHtml(metricRight)}</span>
                 </div>
               ` : ''}
             </div>
           `;
-        }).join('') : `
-          <div class="p-3 rounded-xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center">
-            <p class="text-xs text-[var(--muted-foreground)]">Nenhum convidado conectado em tempo real no momento. Compartilhe o link acima para convidar atletas.</p>
-          </div>
-        `;
+        };
+
+        // Real cloud activity feed (latest saved snapshots + active today sessions across all users)
+        const feedEvents = [];
+        cloudUsers.forEach((u) => {
+          u.snapshotsList.slice(0, 5).forEach((s) => {
+            const desc = s.workoutId === 'CARDIO'
+              ? `Finalizou Cardio (${s.cardio ? s.cardio.machineLabel : 'Cardio'}) • ${s.durationMin} min`
+              : `Salvou ${s.workoutId} (${s.workoutName}) • ${formatNumber(s.volumeKg)} kg • ${s.completedSetsTotal}/${s.plannedSetsTotal} séries${s.cardio && s.cardio.done ? ` + ${s.cardio.minutes}m cardio` : ''}`;
+            feedEvents.push({
+              sortKey: `${s.date || '0000-00-00'} ${s.savedAt || ''}`,
+              author: u.name,
+              email: u.email,
+              time: s.savedAt || s.date,
+              text: desc
+            });
+          });
+          if (u.liveStatus && u.liveStatus.date === todayIso && (u.liveStatus.doneSets > 0 || u.liveStatus.cardioDone) && !u.snapshotsList.some((s) => s.date === todayIso)) {
+            const lv = u.liveStatus;
+            const liveDesc = lv.workoutId === 'CARDIO'
+              ? `Ao vivo: Cardio (${lv.cardioMachine || 'Cardio'}) • ${lv.cardioMinutes || 0} min`
+              : `Ao vivo: ${lv.workoutId} • ${lv.doneSets}/${lv.totalSets} séries • ${formatNumber(lv.volumeKg || 0)} kg`;
+            feedEvents.push({
+              sortKey: `${todayIso} 99:${lv.updatedLabel || ''}`,
+              author: u.name,
+              email: u.email,
+              time: lv.updatedLabel || 'Hoje',
+              text: liveDesc
+            });
+          }
+        });
+        feedEvents.sort((a, b) => String(b.sortKey).localeCompare(String(a.sortKey)));
+        const topFeed = feedEvents.slice(0, 15);
+
+        const cloudMasterPrompt = !isMasterGoogle ? `
+          <section class="bg-[var(--card)] border border-[var(--warning)] rounded-2xl p-4 space-y-2.5 shadow-sm">
+            <div>
+              <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-warning-bg text-[var(--warning)] mb-1">Nuvem desconectada</span>
+              <h3 class="text-sm font-bold text-[var(--foreground)]">Conecte sua Conta Google Master</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Para ler os dados salvos pelos atletas no Firebase em tempo real, entre com <strong>${MASTER_EMAIL}</strong>.</p>
+            </div>
+            ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+            <button id="btn-admin-google-master" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer disabled:opacity-60">
+              ${state.cloudAuth.loading ? 'Conectando...' : `Conectar ${MASTER_EMAIL}`}
+            </button>
+          </section>
+        ` : '';
 
         return `
           <!-- Master Mode Active Header -->
           <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
             <div class="flex items-center justify-between gap-2">
-              <div>
-                <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)] mb-1">Conta Master Autenticada</span>
+              <div class="min-w-0">
+                <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)] mb-1">${isMasterGoogle ? 'Conta Google Master Ativa' : 'Conta Master (PIN)'}</span>
                 <h2 class="text-base font-bold text-[var(--foreground)]">Painel Administrativo</h2>
+                ${cu ? `<p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(cu.email)}</p>` : ''}
               </div>
-              <button id="btn-logout-master" type="button" class="h-9 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+              <button id="btn-logout-master" type="button" class="h-9 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] shrink-0 cursor-pointer">
                 Modo Atleta
               </button>
             </div>
 
             <!-- Group Privacy & Monitoring Configuration -->
             <div class="space-y-2 pt-2 border-t border-[var(--card-border)]">
-              <p class="text-xs font-bold text-[var(--muted-foreground)]">CONFIGURAÇÕES DE GRUPOS (MASTER)</p>
+              <p class="text-xs font-bold text-[var(--muted-foreground)]">CONFIGURAÇÕES DO PAINEL (MASTER)</p>
               <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--content)]">
-                <span class="text-xs font-semibold">Monitoramento Grupos ao Vivo</span>
+                <span class="text-xs font-semibold">Monitoramento Atletas na Nuvem</span>
                 <button id="btn-toggle-live-groups" type="button" class="h-8 px-2.5 rounded-lg text-xs font-bold cursor-pointer ${state.adminSettings.liveGroupsEnabled ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]'}">
                   ${state.adminSettings.liveGroupsEnabled ? 'Ativo' : 'Pausado'}
-                </button>
-              </div>
-              <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--content)]">
-                <span class="text-xs font-semibold">Entrada direta por link (sem aprovação)</span>
-                <button id="btn-toggle-direct-link" type="button" class="h-8 px-2.5 rounded-lg text-xs font-bold cursor-pointer ${state.adminSettings.directLinkNoApproval ? 'soft-success-bg text-[var(--success)]' : 'soft-warning-bg text-[var(--warning)]'}">
-                  ${state.adminSettings.directLinkNoApproval ? 'Liberado' : 'Pausado'}
                 </button>
               </div>
               <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--content)]">
@@ -2982,6 +3754,8 @@
               </div>
             </div>
           </section>
+
+          ${cloudMasterPrompt}
 
           <!-- Exclusive Master Share CTA -->
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-2.5 shadow-sm">
@@ -2995,38 +3769,75 @@
             </button>
           </section>
 
-          <!-- Exclusive Master "Grupos ao Vivo" Section -->
+          <!-- Real-Time Cloud Athletes Panel -->
           ${state.adminSettings.liveGroupsEnabled ? `
-            <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2 shadow-sm">
+            <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h3 class="text-sm font-bold text-[var(--foreground)]">Grupos ao Vivo (${guestMembers.length} convidado${guestMembers.length === 1 ? '' : 's'})</h3>
-                  <p class="text-xs text-[var(--muted-foreground)]">Usuários ilimitados • Conta Master isenta • Visível apenas ao Master</p>
+                  <h3 class="text-sm font-bold text-[var(--foreground)]">Atletas na Nuvem (Tempo Real)</h3>
+                  <p class="text-xs text-[var(--muted-foreground)]">Identificação real via Conta Google • Master isento de contagem</p>
+                </div>
+                ${isMasterGoogle ? '<span class="text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)]">Ao vivo</span>' : ''}
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+                  <p class="text-xs text-[var(--muted-foreground)]">Atletas</p>
+                  <p class="text-base font-bold tabular-nums text-[var(--foreground)]">${cloudGuests.length}</p>
+                </div>
+                <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+                  <p class="text-xs text-[var(--muted-foreground)]">Ativos Hoje</p>
+                  <p class="text-base font-bold tabular-nums text-[var(--success)]">${activeTodayCount}</p>
+                </div>
+                <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+                  <p class="text-xs text-[var(--muted-foreground)]">Treinos Salvos</p>
+                  <p class="text-base font-bold tabular-nums text-[var(--primary)]">${totalSavedSessionsAll}</p>
                 </div>
               </div>
-              <div>${memberRows}</div>
+
+              ${state.cloudUsersError ? `
+                <div class="p-3 rounded-xl soft-error-bg border border-[var(--error)]">
+                  <p class="text-xs font-semibold text-[var(--error)] leading-snug">${escapeHtml(state.cloudUsersError)}</p>
+                </div>
+              ` : ''}
+
+              <div>
+                ${cloudGuests.length > 0 ? cloudGuests.map(renderCloudUserRow).join('') : `
+                  <div class="p-3 rounded-xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center">
+                    <p class="text-xs text-[var(--muted-foreground)]">${isMasterGoogle ? 'Nenhum atleta entrou com Conta Google ainda. Assim que alguém acessar e entrar com Google, aparecerá aqui em tempo real.' : 'Conecte sua Conta Google Master acima para carregar os atletas da nuvem.'}</p>
+                  </div>
+                `}
+              </div>
+
+              ${cloudMaster ? `
+                <div class="pt-2 border-t border-[var(--card-border)]">
+                  <p class="text-xs font-bold text-[var(--muted-foreground)] mb-1">SUA CONTA MASTER (ISENTA)</p>
+                  ${renderCloudUserRow(cloudMaster)}
+                </div>
+              ` : ''}
             </section>
           ` : `
             <section class="bg-[var(--card)] border border-dashed border-[var(--border)] rounded-2xl p-4 text-center space-y-1">
-              <p class="text-xs font-bold">Monitoramento de Grupos ao Vivo pausado pelo Master</p>
+              <p class="text-xs font-bold">Monitoramento de Atletas na Nuvem pausado pelo Master</p>
               <p class="text-xs text-[var(--muted-foreground)]">Ative a chave acima para retomar o painel ao vivo.</p>
             </section>
           `}
 
-          <!-- Master Group Activity Feed -->
+          <!-- Real Cloud Activity Feed -->
           <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-1 shadow-sm">
-            <h3 class="text-sm font-bold text-[var(--foreground)] mb-1">Log de Atividades do Grupo</h3>
+            <h3 class="text-sm font-bold text-[var(--foreground)] mb-1">Log de Atividades na Nuvem</h3>
             <div>
-              ${state.group.feed.length > 0 ? state.group.feed.map((item) => `
+              ${topFeed.length > 0 ? topFeed.map((item) => `
                 <div class="py-2 border-b border-[var(--card-border)] last:border-b-0">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-bold">${item.author}</span>
-                    <span class="text-xs text-[var(--muted-foreground)]">${item.time}</span>
+                    <span class="text-xs font-bold truncate">${escapeHtml(item.author)}</span>
+                    <span class="text-xs text-[var(--muted-foreground)] shrink-0 tabular-nums">${escapeHtml(item.time)}</span>
                   </div>
-                  <p class="text-xs text-[var(--muted-foreground)]">${item.text}</p>
+                  ${item.email ? `<p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(item.email)}</p>` : ''}
+                  <p class="text-xs text-[var(--foreground)] mt-0.5">${escapeHtml(item.text)}</p>
                 </div>
               `).join('') : `
-                <p class="text-xs text-[var(--muted-foreground)] py-2">Nenhuma atividade registrada ainda.</p>
+                <p class="text-xs text-[var(--muted-foreground)] py-2">Nenhuma atividade registrada na nuvem ainda.</p>
               `}
             </div>
           </section>
@@ -3034,7 +3845,7 @@
           <!-- Master PIN Update -->
           <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2 shadow-sm">
             <h3 class="text-sm font-bold text-[var(--foreground)]">Segurança da Conta Master</h3>
-            <p class="text-xs text-[var(--muted-foreground)]">Altere o PIN usado para liberar o botão Compartilhar e o painel Admin neste aparelho.</p>
+            <p class="text-xs text-[var(--muted-foreground)]">Altere o PIN local de reserva usado neste aparelho (sua Conta Google Master também desbloqueia automaticamente).</p>
             <div class="flex items-center gap-2">
               <input id="input-new-master-pin" type="password" inputmode="numeric" placeholder="Novo PIN (mín. 4 dígitos)" class="flex-1 h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)]" />
               <button id="btn-save-master-pin" type="button" class="h-10 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">Salvar PIN</button>
@@ -3043,7 +3854,7 @@
         `;
       }
 
-      // -------------------- SHEETS (CUSTOM BUILDER, THEME, SHARE, FB REST, REPLACE, VERSION, KEYPAD, FINISH) --------------------
+      // -------------------- SHEETS (ACCOUNT, CLOUD INSPECTOR, CUSTOM BUILDER, THEME, SHARE, FB REST, REPLACE, VERSION, KEYPAD, FINISH) --------------------
       function openSheet(html) {
         sheetPanel.innerHTML = html;
         sheetBackdrop.classList.remove('hidden');
@@ -3052,6 +3863,243 @@
       function closeSheet() {
         sheetBackdrop.classList.add('hidden');
         sheetPanel.innerHTML = '';
+      }
+
+      function openAccountSheet() {
+        const cu = state.cloudAuth && state.cloudAuth.user;
+        if (!cu) {
+          openSheet(`
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold text-[var(--foreground)]">Conta Google & Nuvem</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Automate Gym • Sincronização em tempo real</p>
+              </div>
+              <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+              <p class="text-xs text-[var(--foreground)] leading-relaxed">
+                Ao entrar com sua <strong>Conta Google</strong>, seus treinos e cardios ficam salvos na nuvem com acesso em qualquer celular, além de sincronizar com o painel Master.
+              </p>
+              <p class="text-xs text-[var(--muted-foreground)]">Se você já registrou treinos neste aparelho, eles serão migrados automaticamente no 1º login.</p>
+            </div>
+            ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+            <button id="btn-sheet-google-login" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer disabled:opacity-60">
+              ${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Google'}
+            </button>
+          `);
+          document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+          const loginBtn = document.getElementById('btn-sheet-google-login');
+          if (loginBtn) loginBtn.addEventListener('click', () => { closeSheet(); signInWithGoogle(); });
+          return;
+        }
+
+        const syncText = state.cloudAuth.syncStatus === 'syncing'
+          ? 'Sincronizando...'
+          : (state.cloudAuth.syncStatus === 'error' ? 'Erro na sincronização' : 'Sincronizado na nuvem');
+        const syncCls = state.cloudAuth.syncStatus === 'syncing'
+          ? 'soft-warning-bg text-[var(--warning)]'
+          : (state.cloudAuth.syncStatus === 'error' ? 'soft-error-bg text-[var(--error)]' : 'soft-success-bg text-[var(--success)]');
+
+        openSheet(`
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-[var(--foreground)]">Minha Conta Google</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Sincronização automática em nuvem</p>
+            </div>
+            <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
+          </div>
+          <div class="p-3.5 rounded-2xl bg-[var(--content)] border border-[var(--border)] flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full soft-primary-bg text-[var(--primary)] flex items-center justify-center text-sm font-bold shrink-0">
+              ${escapeHtml(getInitials(cu.displayName))}
+            </div>
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <p class="text-sm font-bold text-[var(--foreground)] truncate">${escapeHtml(cu.displayName)}</p>
+                <span class="text-xs font-bold px-1.5 py-0.5 rounded ${cu.isMaster ? 'soft-primary-bg text-[var(--primary)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]'}">${cu.isMaster ? 'Master' : 'Atleta'}</span>
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(cu.email)}</p>
+              <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md ${syncCls} mt-1">${syncText}${state.cloudAuth.lastSyncLabel ? ` • ${escapeHtml(state.cloudAuth.lastSyncLabel)}` : ''}</span>
+            </div>
+          </div>
+          ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-sheet-sync-now" type="button" class="h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
+              Sincronizar Agora
+            </button>
+            <button id="btn-sheet-google-logout" type="button" class="h-11 rounded-xl soft-error-bg text-[var(--error)] text-xs font-bold cursor-pointer">
+              Sair da Conta
+            </button>
+          </div>
+        `);
+        document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+        document.getElementById('btn-sheet-sync-now').addEventListener('click', () => {
+          pushCloudActiveSession(true);
+          if (state.historyEntries.length > 0) pushCloudSnapshots(state.historyEntries);
+          showToast('Sincronização enviada para a nuvem!');
+          closeSheet();
+        });
+        document.getElementById('btn-sheet-google-logout').addEventListener('click', signOutGoogle);
+      }
+
+      function buildAthleteCloudReport(u) {
+        const lines = [];
+        lines.push(`Automate Gym — Relatório do Atleta`);
+        lines.push(`Atleta: ${u.name} (${u.email || 'sem e-mail'})`);
+        lines.push(`Último acesso: ${u.lastSeenLabel}`);
+        lines.push(`Sessões salvas: ${u.totalSessions} | Volume total: ${formatNumber(u.totalVolumeKg)} kg | Cardio total: ${u.totalCardioMin} min`);
+        lines.push('');
+        if (u.snapshotsList.length === 0) {
+          lines.push('Nenhuma sessão salva no histórico ainda.');
+        } else {
+          u.snapshotsList.forEach((s) => {
+            lines.push(`--- ${s.date} | ${s.workoutId} - ${s.workoutName} (${s.durationMin} min) ---`);
+            if (s.workoutId !== 'CARDIO') lines.push(`Volume: ${formatNumber(s.volumeKg)} kg | Séries: ${s.completedSetsTotal}/${s.plannedSetsTotal}`);
+            if (s.cardio && s.cardio.done) lines.push(`Cardio: ${s.cardio.machineLabel} (${s.cardio.minutes} min)`);
+            if (s.notes) lines.push(`Obs.: ${s.notes}`);
+            s.exercisesSnapshot.forEach((ex) => {
+              const setsStr = ex.sets.map((st, idx) => `#${idx + 1} ${st.weight}kg x ${st.reps}`).join(', ');
+              lines.push(`  • ${ex.name}: ${setsStr}`);
+            });
+            lines.push('');
+          });
+        }
+        return lines.join('\n');
+      }
+
+      function openCloudUserInspector(uid) {
+        const u = (state.cloudUsers || []).find((x) => x.uid === uid);
+        if (!u) {
+          showToast('Dados do atleta não encontrados.');
+          return;
+        }
+        const todayIso = getTodayIso();
+        let liveHtml = '';
+        if (u.activeSession && u.activeSession.sessionDate === todayIso) {
+          const sess = u.activeSession;
+          const wid = sess.activeWorkoutId || 'TR-06';
+          const lv = u.liveStatus || {};
+          const cardioStandalone = sess.standaloneCardio && sess.standaloneCardio.done ? sess.standaloneCardio : null;
+          const cardioWorkout = sess.workoutCardio && sess.workoutCardio.done ? sess.workoutCardio : null;
+          const activeExDone = [];
+          if (sess.workouts && sess.workouts[wid] && Array.isArray(sess.workouts[wid].exercises)) {
+            sess.workouts[wid].exercises.forEach((ex) => {
+              if (!ex || !Array.isArray(ex.sets)) return;
+              const doneSets = ex.sets.filter((s) => s && s.done);
+              if (doneSets.length > 0) {
+                activeExDone.push({ name: ex.name, sets: doneSets });
+              }
+            });
+          }
+
+          liveHtml = `
+            <div class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-[var(--primary)]">Sessão de Hoje (Ao Vivo)</span>
+                <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${escapeHtml(lv.updatedLabel || u.lastSeenLabel)}</span>
+              </div>
+              <p class="text-xs text-[var(--foreground)] font-semibold">
+                ${escapeHtml(wid)} • ${escapeHtml(lv.workoutName || wid)}${wid !== 'CARDIO' ? ` • ${lv.doneSets || 0}/${lv.totalSets || 0} séries • ${formatNumber(lv.volumeKg || 0)} kg` : ''}
+              </p>
+              ${cardioStandalone ? `<p class="text-xs text-[var(--success)] font-semibold">✓ Cardio avulso: ${escapeHtml(getCardioMachineLabel(cardioStandalone.machine, cardioStandalone.customMachine))} • ${cardioStandalone.minutes} min</p>` : ''}
+              ${cardioWorkout ? `<p class="text-xs text-[var(--success)] font-semibold">✓ Cardio no treino: ${escapeHtml(getCardioMachineLabel(cardioWorkout.machine, cardioWorkout.customMachine))} • ${cardioWorkout.minutes} min</p>` : ''}
+              ${activeExDone.length > 0 ? `
+                <div class="space-y-1 pt-1 border-t border-[var(--card-border)]">
+                  ${activeExDone.map((ex) => `
+                    <div class="text-xs">
+                      <span class="font-bold text-[var(--foreground)]">${escapeHtml(ex.name)}:</span>
+                      <span class="text-[var(--muted-foreground)] tabular-nums"> ${ex.sets.map((s) => `${s.weight || 0}kg×${s.reps || 0}`).join(', ')}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : (!cardioStandalone && !cardioWorkout ? `<p class="text-xs text-[var(--muted-foreground)]">Nenhuma série concluída hoje ainda.</p>` : '')}
+            </div>
+          `;
+        }
+
+        const snapsHtml = u.snapshotsList.length > 0 ? u.snapshotsList.map((s) => `
+          <div class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)]">${escapeHtml(s.workoutId)} • ${escapeHtml(s.date)}</span>
+                <p class="text-xs font-semibold text-[var(--foreground)] mt-1">${escapeHtml(s.workoutName)}</p>
+                <p class="text-xs text-[var(--muted-foreground)] tabular-nums">Salvo: ${escapeHtml(s.savedAt)}${s.workoutId !== 'CARDIO' ? ` • ${s.completedSetsTotal}/${s.plannedSetsTotal} séries` : ''}</p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="text-sm font-bold tabular-nums">${s.workoutId === 'CARDIO' ? `${s.durationMin} min` : `${formatNumber(s.volumeKg)} kg`}</p>
+                <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${s.workoutId === 'CARDIO' ? 'Cardio' : `${s.durationMin} min`}</p>
+              </div>
+            </div>
+            ${s.cardio && s.cardio.done ? `
+              <p class="text-xs font-semibold text-[var(--success)]">✓ Cardio: ${escapeHtml(s.cardio.machineLabel)} • ${s.cardio.minutes} min</p>
+            ` : ''}
+            ${s.notes ? `<p class="text-xs text-[var(--muted-foreground)]"><strong class="text-[var(--foreground)]">Obs.:</strong> ${escapeHtml(s.notes)}</p>` : ''}
+            ${s.exercisesSnapshot.length > 0 ? `
+              <div class="space-y-1 pt-1 border-t border-[var(--card-border)]">
+                ${s.exercisesSnapshot.map((ex) => `
+                  <div class="text-xs">
+                    <span class="font-bold text-[var(--foreground)]">${escapeHtml(ex.name)}:</span>
+                    <span class="text-[var(--muted-foreground)] tabular-nums"> ${ex.sets.map((st, idx) => `#${idx + 1} ${st.weight}kg×${st.reps}`).join(' • ')}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `).join('') : `
+          <div class="p-4 rounded-2xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center">
+            <p class="text-xs text-[var(--muted-foreground)]">Nenhum treino finalizado no histórico deste atleta ainda.</p>
+          </div>
+        `;
+
+        openSheet(`
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h2 class="text-base font-bold text-[var(--foreground)] truncate">${escapeHtml(u.name)}</h2>
+                <span class="text-xs font-bold px-1.5 py-0.5 rounded ${u.isMaster ? 'soft-primary-bg text-[var(--primary)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${u.isMaster ? 'Master' : 'Atleta'}</span>
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(u.email || 'Sem e-mail')}</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Último acesso: ${escapeHtml(u.lastSeenLabel)}</p>
+            </div>
+            <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer">✕</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+              <p class="text-xs text-[var(--muted-foreground)]">Sessões</p>
+              <p class="text-sm font-bold tabular-nums">${u.totalSessions}</p>
+            </div>
+            <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+              <p class="text-xs text-[var(--muted-foreground)]">Volume</p>
+              <p class="text-sm font-bold tabular-nums">${formatNumber(u.totalVolumeKg)} kg</p>
+            </div>
+            <div class="rounded-xl bg-[var(--content)] p-2.5 text-center">
+              <p class="text-xs text-[var(--muted-foreground)]">Cardio</p>
+              <p class="text-sm font-bold tabular-nums">${u.totalCardioMin} min</p>
+            </div>
+          </div>
+
+          ${liveHtml}
+
+          <div class="space-y-2">
+            <h3 class="text-xs font-bold text-[var(--muted-foreground)]">HISTÓRICO COMPLETO SALVO (${u.snapshotsList.length})</h3>
+            <div class="space-y-2">${snapsHtml}</div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-inspect-copy-report" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+              Copiar Relatório
+            </button>
+            <button id="btn-inspect-dl-report" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+              Baixar TXT
+            </button>
+          </div>
+        `);
+
+        const reportText = buildAthleteCloudReport(u);
+        const safeName = String(u.name || 'atleta').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32);
+        document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+        document.getElementById('btn-inspect-copy-report').addEventListener('click', () => copyText(reportText, false));
+        document.getElementById('btn-inspect-dl-report').addEventListener('click', () => triggerBlobDownload(`automate-gym-${safeName}.txt`, 'text/plain;charset=utf-8', reportText));
       }
 
       function openCustomWorkoutBuilder() {
@@ -4091,6 +5139,8 @@
 
       // -------------------- EVENT BINDING --------------------
       function bindEvents() {
+        const accBtn = document.getElementById('btn-header-account');
+        if (accBtn) accBtn.onclick = openAccountSheet;
         document.getElementById('btn-header-share').onclick = openShareSheet;
         document.getElementById('btn-header-theme').onclick = openThemeSheet;
 
@@ -4101,6 +5151,11 @@
         if (state.activeTab === 'hoje') {
           const uid = getEffectiveUserId();
           const log = getUserLog(uid);
+
+          const homeGoogleBtn = document.getElementById('btn-home-google-login');
+          if (homeGoogleBtn) homeGoogleBtn.onclick = signInWithGoogle;
+          const homeAccBtn = document.getElementById('btn-home-open-account');
+          if (homeAccBtn) homeAccBtn.onclick = openAccountSheet;
 
           const timeSel = document.getElementById('home-time-filter');
           if (timeSel) timeSel.onchange = (e) => { state.homeTimeFilter = e.target.value; render(); };
@@ -4462,6 +5517,15 @@
         }
 
         if (state.activeTab === 'admin') {
+          const adminGoogleBtn = document.getElementById('btn-admin-google-master');
+          if (adminGoogleBtn) adminGoogleBtn.onclick = signInWithGoogle;
+
+          document.querySelectorAll('[data-cloud-inspect]').forEach((btn) => {
+            btn.onclick = () => {
+              openCloudUserInspector(btn.dataset.cloudInspect);
+            };
+          });
+
           const pinInput = document.getElementById('input-master-pin');
           const tryUnlockMaster = () => {
             const entered = pinInput ? pinInput.value.trim() : '';
@@ -4584,6 +5648,7 @@
       applyThemeTokens();
       render();
       initBetaLiveSync();
+      initFirebaseCloud();
     })();
   </script>
 </body>

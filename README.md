@@ -1,20 +1,40 @@
-# Automate Gym — (`v1.0.0-beta.2`) • by Automate Team
+# Automate Gym — (`v1.1.0-cloud`) • by Automate Team
 
 Aplicativo oficial **Automate Gym** (criado pela **Automate Team**) com base oficial da planilha **Treino Thiago Bento_13-08.xlsx** (9 treinos, 74 exercícios):
+- **Sincronização na Nuvem + Login Google (Firebase)**: Conectado ao projeto **`automate-gym-5460d`** (*Firebase Authentication* Google + *Realtime Database*). Cada atleta entra com 1 toque na Conta Google, migra automaticamente treinos locais pré-existentes e acessa todo o histórico de qualquer aparelho.
+- **Painel Master em Tempo Real (`thiagobentto@gmail.com`)**: A Conta Google Master é reconhecida automaticamente (com PIN local `9890` como reserva), liberando o botão **Compartilhar** exclusivo, KPIs reais (*Atletas*, *Ativos Hoje*, *Treinos Salvos*), lista ao vivo de todos que acessaram/treinaram, log real de atividades e inspetor completo por atleta (sessão ao vivo + histórico + exportação TXT/Copiar).
 - **Identidade Visual Nativa**: Modo Escuro preto fosco (`#0F0F10`) + Vermelho Fênix/Crimson (`#B42335`), emblema vetorial *Tech-Circuit Barbell* com pulso sutil nos nós e tipografia geométrica.
 - **Personalização & Contraste WCAG AAA/AA**: 3 modos base (*Escuro [Padrão]*, *Claro*, *Automático [Sistema]*) e 5 cores de destaque (*Vermelho Fênix*, *Azul Elétrico*, *Verde Esmeralda*, *Laranja Neon*, *Roxo Cíclico*).
 - **Temporizador de Descanso Automático Universal**: Dispara automaticamente ao concluir qualquer série (*Aquecimento*, *Reconhecimento* e *Válidas*), identificando a série concluída (`Descanso Aquec. #1`, etc.) com controles `-15s`, `+15s`, `Pausar/Retomar` e `Pular`.
 - **Vídeos de Referência (YouTube)**: Botão compacto `▶ Vídeo` ao lado do título de cada um dos 74 exercícios, com pontos-chave de execução e URL customizável salva em `localStorage`.
-- **Base Limpa (Sem Dados Fictícios)**: Zero atletas, feeds, cargas ou históricos pré-preenchidos; todos os registros, `"Ant:"`, `"PR!"` e calendário usam exclusivamente dados e datas reais do dispositivo.
+- **Base Limpa (Sem Dados Fictícios)**: Zero atletas, feeds, cargas ou históricos pré-preenchidos; todos os registros, `"Ant:"`, `"PR!"` e calendário usam exclusivamente dados e datas reais.
 - **Usuários Ilimitados (Conta Master Isenta)**: Sem trava de número máximo de usuários simultâneos tanto no app quanto em `server.js`.
-- **Compartilhamento Exclusivo Master**: O botão **Compartilhar** e a seção **Grupos ao Vivo** ficam completamente ocultos para usuários comuns e são liberados apenas após desbloqueio da **Conta Master** na aba `Admin` com PIN (`9890`, alterável nas configurações Master).
+- **Compartilhamento Exclusivo Master**: O botão **Compartilhar** e o painel **Atletas na Nuvem** ficam completamente ocultos para usuários comuns e são liberados apenas para a **Conta Master** (`thiagobentto@gmail.com` ou PIN `9890`).
 - **Módulo de Cardio (Dia Só de Cardio ou Integrado)**: Seletor para **Dia Só de Cardio** ou **Cardio dentro do Treino**, escolha da máquina (`Esteira`, `Caminhada livre`, `Elíptico`, `Bicicleta`, `Escada`, `Remo`, `Outro`), tempo total em minutos, marcação de concluído e contabilização completa no Dashboard, Calendário e Exportação.
 
 ## Link Público Oficial
 
 - **App Online**: `https://thiagobentto-cell.github.io/automate-gym/`
 
-## Executar Servidor Tempo Real Localmente
+## Regras Recomendadas do Firebase Realtime Database
+
+Cole em **Realtime Database → Regras (Rules)** para garantir que cada atleta acesse apenas os próprios dados e apenas o Master (`thiagobentto@gmail.com`) veja todos os atletas (sem expiração de 30 dias):
+
+```json
+{
+  "rules": {
+    "users": {
+      ".read": "auth != null && auth.token.email == 'thiagobentto@gmail.com'",
+      "$uid": {
+        ".read": "auth != null && (auth.uid == $uid || auth.token.email == 'thiagobentto@gmail.com')",
+        ".write": "auth != null && (auth.uid == $uid || auth.token.email == 'thiagobentto@gmail.com')"
+      }
+    }
+  }
+}
+```
+
+## Executar Servidor Tempo Real Localmente (Opcional)
 
 ```bash
 npm start
@@ -22,9 +42,9 @@ npm start
 
 Por padrão inicia na porta `4173` (`PORT` configurável via variável de ambiente), com SSE tempo real e **usuários ilimitados**.
 
-## Endpoints da API
+## Endpoints da API Local
 
-- `GET /api/beta/info` — metadados e versão (`v1.0.0-beta.2`, `unlimitedUsers: true`, `masterExempt: true`).
+- `GET /api/beta/info` — metadados e versão (`unlimitedUsers: true`, `masterExempt: true`).
 - `GET /api/room/:code/status` — estado atual da sala (`activeUsers` conta apenas convidados; Master isento).
 - `POST /api/room/:code/join` — entra na sala sem limite de usuários.
 - `POST /api/room/:code/leave` — remove conexão da sala.
