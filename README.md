@@ -1,6 +1,7 @@
-# Automate Gym — (`v1.1.0-cloud`) • by Automate Team
+# Automate Gym — (`v1.2.0-pwa`) • by Automate Team
 
 Aplicativo oficial **Automate Gym** (criado pela **Automate Team**) com base oficial da planilha **Treino Thiago Bento_13-08.xlsx** (9 treinos, 74 exercícios):
+- **Aplicativo Instalável (PWA)**: Ícones oficiais PNG (`192×192`, `512×512`, *maskable* e `apple-touch-icon` 180×180), `manifest.webmanifest`, *Service Worker* (`sw.js`) e botão **Instalar App** na tela inicial (prompt nativo no Android/Desktop + guia rápido no iPhone Safari), abrindo em tela cheia sem precisar de loja ou APK e com atualização automática.
 - **Sincronização na Nuvem + Login Google (Firebase)**: Conectado ao projeto **`automate-gym-5460d`** (*Firebase Authentication* Google + *Realtime Database*). Cada atleta entra com 1 toque na Conta Google, migra automaticamente treinos locais pré-existentes e acessa todo o histórico de qualquer aparelho.
 - **Painel Master em Tempo Real (`thiagobentto@gmail.com`)**: A Conta Google Master é reconhecida automaticamente (com PIN local `9890` como reserva), liberando o botão **Compartilhar** exclusivo, KPIs reais (*Atletas*, *Ativos Hoje*, *Treinos Salvos*), lista ao vivo de todos que acessaram/treinaram, log real de atividades e inspetor completo por atleta (sessão ao vivo + histórico + exportação TXT/Copiar).
 - **Identidade Visual Nativa**: Modo Escuro preto fosco (`#0F0F10`) + Vermelho Fênix/Crimson (`#B42335`), emblema vetorial *Tech-Circuit Barbell* com pulso sutil nos nós e tipografia geométrica.

@@ -77,6 +77,12 @@
     .animate-sheet { animation: sheetUp 0.22s ease-out; }
   </style>
   <meta name="theme-color" content="#0f0f10" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Automate Gym" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
@@ -601,11 +607,17 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.1.0-cloud',
+          version: 'v1.2.0-pwa',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
           liveConnected: false
+        },
+        pwa: {
+          isStandalone: false,
+          isIos: false,
+          canPromptInstall: false,
+          dismissedBanner: false
         },
         cloudAuth: {
           sdkAvailable: false,
@@ -735,7 +747,8 @@
         videos: 'automate_team_video_urls_v1',
         master: 'automate_gym_master_auth_v2',
         profile: 'automate_gym_profile_v1',
-        activeSession: 'automate_gym_active_session_v1'
+        activeSession: 'automate_gym_active_session_v1',
+        pwaDismissed: 'automate_gym_pwa_dismissed_v1'
       };
 
       function safeReadStorage(key) {
@@ -2829,6 +2842,31 @@
             `;
           })()}
 
+          <!-- Dismissible PWA Install Banner -->
+          ${(!state.pwa.isStandalone && !state.pwa.dismissedBanner) ? `
+            <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl px-3.5 py-3 shadow-sm flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] flex items-center justify-center text-sm font-bold shrink-0" aria-hidden="true">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[var(--foreground)] truncate">Instalar Automate Gym</p>
+                  <p class="text-xs text-[var(--muted-foreground)] leading-snug">Adicione à tela inicial como app (tela cheia)</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btn-home-install-pwa" type="button" class="h-9 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+                  ${state.pwa.canPromptInstall ? 'Instalar' : 'Como Instalar'}
+                </button>
+                <button id="btn-home-dismiss-pwa" type="button" class="w-8 h-9 rounded-xl bg-[var(--content)] text-[var(--muted-foreground)] text-xs font-bold flex items-center justify-center cursor-pointer" aria-label="Dispensar aviso de instalação" title="Dispensar">✕</button>
+              </div>
+            </section>
+          ` : ''}
+
           <!-- Workout On-Demand Selector Card (Right at Start) -->
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
             <div class="space-y-1.5">
@@ -3865,8 +3903,128 @@
         sheetPanel.innerHTML = '';
       }
 
+      let deferredInstallPrompt = null;
+
+      function initPwaInstall() {
+        try {
+          const dismissed = safeReadStorage(STORAGE_KEYS.pwaDismissed);
+          state.pwa.dismissedBanner = Boolean(dismissed);
+        } catch (err) {}
+
+        try {
+          const isStandaloneMedia = Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+          const isStandaloneNav = Boolean(typeof navigator !== 'undefined' && navigator.standalone === true);
+          state.pwa.isStandalone = isStandaloneMedia || isStandaloneNav;
+        } catch (err) {}
+
+        try {
+          const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+          state.pwa.isIos = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+        } catch (err) {}
+
+        try {
+          window.addEventListener('beforeinstallprompt', (e) => {
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            deferredInstallPrompt = e;
+            state.pwa.canPromptInstall = true;
+            if (state.activeTab === 'hoje') render();
+          });
+          window.addEventListener('appinstalled', () => {
+            deferredInstallPrompt = null;
+            state.pwa.canPromptInstall = false;
+            state.pwa.isStandalone = true;
+            showToast('Automate Gym instalado com sucesso!');
+            render();
+          });
+        } catch (err) {}
+
+        try {
+          if (isHttpOrigin() && typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.register === 'function') {
+            navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+          }
+        } catch (err) {}
+      }
+
+      function triggerPwaInstall() {
+        if (deferredInstallPrompt && typeof deferredInstallPrompt.prompt === 'function') {
+          deferredInstallPrompt.prompt();
+          const choice = deferredInstallPrompt.userChoice;
+          if (choice && typeof choice.then === 'function') {
+            choice.then((res) => {
+              if (res && res.outcome === 'accepted') {
+                deferredInstallPrompt = null;
+                state.pwa.canPromptInstall = false;
+                state.pwa.isStandalone = true;
+                showToast('Instalando Automate Gym...');
+              }
+              render();
+            }).catch(() => {
+              render();
+            });
+          }
+          return;
+        }
+        openInstallSheet();
+      }
+
+      function openInstallSheet() {
+        const hasPrompt = Boolean(deferredInstallPrompt);
+        openSheet(`
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-[var(--foreground)]">Instalar Automate Gym</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">App em tela cheia • Sem loja • Atualiza sozinho</p>
+            </div>
+            <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
+          </div>
+
+          ${hasPrompt ? `
+            <button id="btn-sheet-native-install" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+              Instalar Agora
+            </button>
+          ` : ''}
+
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-[var(--content)] border ${state.pwa.isIos ? 'border-[var(--primary)]' : 'border-[var(--border)]'} space-y-1">
+              <p class="text-xs font-bold text-[var(--foreground)]">iPhone / iPad (Safari)</p>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                1. Abra este link no <strong>Safari</strong>.<br />
+                2. Toque no ícone <strong>Compartilhar</strong> (quadrado com seta para cima) → <strong>Adicionar à Tela de Início</strong> → <strong>Adicionar</strong>.
+              </p>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-[var(--content)] border ${!state.pwa.isIos ? 'border-[var(--primary)]' : 'border-[var(--border)]'} space-y-1">
+              <p class="text-xs font-bold text-[var(--foreground)]">Android (Chrome)</p>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                1. Abra este link no <strong>Google Chrome</strong>.<br />
+                2. Toque no menu <strong>⋮</strong> (canto superior direito) → <strong>Instalar aplicativo</strong> (ou <em>Adicionar à tela inicial</em>).
+              </p>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-1">
+              <p class="text-xs font-bold text-[var(--foreground)]">Computador (Chrome / Edge)</p>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                Clique no ícone de <strong>instalação</strong> na barra de endereço do navegador → <strong>Instalar</strong>.
+              </p>
+            </div>
+          </div>
+
+          <p class="text-xs text-[var(--muted-foreground)] text-center leading-snug">
+            O app abre em tela cheia com o ícone oficial do <strong>Automate Gym</strong>, funciona rápido e recebe todas as atualizações automaticamente sem precisar baixar APK ou passar pela loja.
+          </p>
+        `);
+        document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+        const nativeBtn = document.getElementById('btn-sheet-native-install');
+        if (nativeBtn) nativeBtn.addEventListener('click', () => { closeSheet(); triggerPwaInstall(); });
+      }
+
       function openAccountSheet() {
         const cu = state.cloudAuth && state.cloudAuth.user;
+        const installBtnHtml = !state.pwa.isStandalone ? `
+          <button id="btn-sheet-install-pwa" type="button" class="w-full h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold cursor-pointer">
+            ${state.pwa.canPromptInstall ? 'Instalar App na Tela Inicial' : 'Como Instalar o App no Celular'}
+          </button>
+        ` : '';
         if (!cu) {
           openSheet(`
             <div class="flex items-center justify-between gap-2">
@@ -3886,10 +4044,13 @@
             <button id="btn-sheet-google-login" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer disabled:opacity-60">
               ${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Google'}
             </button>
+            ${installBtnHtml}
           `);
           document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
           const loginBtn = document.getElementById('btn-sheet-google-login');
           if (loginBtn) loginBtn.addEventListener('click', () => { closeSheet(); signInWithGoogle(); });
+          const instBtn = document.getElementById('btn-sheet-install-pwa');
+          if (instBtn) instBtn.addEventListener('click', () => { closeSheet(); triggerPwaInstall(); });
           return;
         }
 
@@ -3922,6 +4083,7 @@
             </div>
           </div>
           ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+          ${installBtnHtml}
           <div class="grid grid-cols-2 gap-2">
             <button id="btn-sheet-sync-now" type="button" class="h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
               Sincronizar Agora
@@ -3932,6 +4094,8 @@
           </div>
         `);
         document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+        const instBtn = document.getElementById('btn-sheet-install-pwa');
+        if (instBtn) instBtn.addEventListener('click', () => { closeSheet(); triggerPwaInstall(); });
         document.getElementById('btn-sheet-sync-now').addEventListener('click', () => {
           pushCloudActiveSession(true);
           if (state.historyEntries.length > 0) pushCloudSnapshots(state.historyEntries);
@@ -5157,6 +5321,15 @@
           const homeAccBtn = document.getElementById('btn-home-open-account');
           if (homeAccBtn) homeAccBtn.onclick = openAccountSheet;
 
+          const homeInstBtn = document.getElementById('btn-home-install-pwa');
+          if (homeInstBtn) homeInstBtn.onclick = triggerPwaInstall;
+          const homeDismissPwa = document.getElementById('btn-home-dismiss-pwa');
+          if (homeDismissPwa) homeDismissPwa.onclick = () => {
+            state.pwa.dismissedBanner = true;
+            safeWriteStorage(STORAGE_KEYS.pwaDismissed, true);
+            render();
+          };
+
           const timeSel = document.getElementById('home-time-filter');
           if (timeSel) timeSel.onchange = (e) => { state.homeTimeFilter = e.target.value; render(); };
 
@@ -5646,6 +5819,7 @@
       initBetaSessionFromUrl();
       loadPersistedData();
       applyThemeTokens();
+      initPwaInstall();
       render();
       initBetaLiveSync();
       initFirebaseCloud();
