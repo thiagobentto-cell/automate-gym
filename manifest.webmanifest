@@ -1,7 +1,7 @@
 {
-  "name": "Automate Gym (Build Beta)",
+  "name": "Automate Gym",
   "short_name": "Automate Gym",
-  "description": "Automate Gym (by Automate Team) — Versão Build Beta para até 4 usuários simultâneos, 9 treinos (74 exercícios), timer automático universal e vídeos de referência.",
+  "description": "Automate Gym (by Automate Team) — 9 treinos oficiais (74 exercícios), usuários ilimitados, compartilhamento exclusivo Master, timer automático universal e vídeos de referência.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f0f10",

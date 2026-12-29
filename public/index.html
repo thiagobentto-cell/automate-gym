@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Automate Gym — Build Beta • by Automate Team</title>
-  <meta name="description" content="Automate Gym (criado pela Automate Team) em Dark Mode + Crimson com 9 treinos oficiais (74 exercícios), timer automático universal, vídeos de referência e Build Beta para até 4 usuários simultâneos." />
+  <meta name="description" content="Automate Gym (criado pela Automate Team) em Dark Mode + Crimson com 9 treinos oficiais (74 exercícios), usuários ilimitados, compartilhamento exclusivo Master, timer automático universal e vídeos de referência." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     body {
@@ -115,7 +115,7 @@
             <span class="text-xs brand-wordmark-sub leading-none">GYM</span>
             <span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0 leading-none">BETA</span>
           </div>
-          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] truncate leading-tight mt-1">by Automate Team • Beta (4 vagas)</p>
+          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] truncate leading-tight mt-1">by Automate Team</p>
         </div>
       </div>
 
@@ -139,8 +139,9 @@
         <button
           id="btn-header-share"
           type="button"
-          class="h-10 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
-          aria-label="Compartilhar link do grupo"
+          class="hidden h-10 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+          style="display:none"
+          aria-label="Compartilhar link do app (Exclusivo Master)"
         >
           <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -290,24 +291,20 @@
         const sets = [];
         let seq = 1;
         for (let i = 0; i < aq; i++) {
-          const factor = i === 0 ? 0.5 : 0.65;
-          const w = roundLoad(baseWeight * factor, baseWeight);
-          sets.push({ id: `${id}-s${seq++}`, phase: 'AQ', repRange: '10-15', technique: 'none', manualTechLock: false, prevWeight: w, prevReps: 12, weight: w, reps: 12, done: false });
+          sets.push({ id: `${id}-s${seq++}`, phase: 'AQ', repRange: '10-15', technique: 'none', manualTechLock: false, prevWeight: null, prevReps: null, weight: 0, reps: 12, done: false });
         }
         for (let i = 0; i < rec; i++) {
-          const factor = rec === 1 ? 0.85 : (i === 0 ? 0.8 : 0.9);
-          const w = roundLoad(baseWeight * factor, baseWeight);
-          sets.push({ id: `${id}-s${seq++}`, phase: 'REC', repRange: '4-6', technique: 'none', manualTechLock: false, prevWeight: w, prevReps: 5, weight: w, reps: 5, done: false });
+          sets.push({ id: `${id}-s${seq++}`, phase: 'REC', repRange: '4-6', technique: 'none', manualTechLock: false, prevWeight: null, prevReps: null, weight: 0, reps: 5, done: false });
         }
         for (let i = 0; i < val; i++) {
           const rDef = defaultRepsForRange(valReps);
-          sets.push({ id: `${id}-s${seq++}`, phase: 'VAL', repRange: valReps, technique: 'none', manualTechLock: false, prevWeight: baseWeight, prevReps: rDef, weight: baseWeight, reps: rDef, done: false });
+          sets.push({ id: `${id}-s${seq++}`, phase: 'VAL', repRange: valReps, technique: 'none', manualTechLock: false, prevWeight: null, prevReps: null, weight: 0, reps: rDef, done: false });
         }
         const ex = {
           id, name, shortName, muscle, aq, rec, val, valReps,
           canonicalCount: aq + rec + val,
-          restLabel, restType, defaultSec, lastTech, baseWeight,
-          prWeight: baseWeight, prReps: defaultRepsForRange(valReps),
+          restLabel, restType, defaultSec, lastTech, baseWeight: 0,
+          prWeight: 0, prReps: 0,
           sets
         };
         syncLastSetTechnique(ex);
@@ -462,38 +459,59 @@
         return JSON.parse(JSON.stringify(obj));
       }
 
-      function createUserSessionState(defaultWorkoutId, presetMode) {
+      function pad2(n) { return String(n).padStart(2, '0'); }
+
+      function getTodayIso() {
+        const d = new Date();
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      }
+
+      function getWeekStartIso() {
+        const d = new Date();
+        d.setDate(d.getDate() - 6);
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      }
+
+      function formatTodayPtBr() {
+        const d = new Date();
+        const days = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+        const months = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+        return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+      }
+
+      function formatShortDatePtBr(iso) {
+        const months = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+        const p = String(iso || getTodayIso()).split('-');
+        return `${Number(p[2]) || 1} ${months[(Number(p[1]) || 1) - 1] || 'Jan'} ${p[0] || new Date().getFullYear()}`;
+      }
+
+      function formatMonthYearPtBr(iso) {
+        const months = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+        const p = String(iso || getTodayIso()).split('-');
+        return `${months[(Number(p[1]) || 1) - 1] || 'Janeiro'} ${p[0] || new Date().getFullYear()}`;
+      }
+
+      function createUserSessionState(defaultWorkoutId) {
         const workoutsMap = {};
         Object.keys(CANONICAL_WORKOUTS).forEach((wid) => {
-          const exCopy = clone(CANONICAL_WORKOUTS[wid].exercises);
-          if (wid === defaultWorkoutId) {
-            if (presetMode === 'completed') {
-              exCopy.forEach((ex) => ex.sets.forEach((s) => { s.done = true; }));
-            } else if (presetMode === 'partial') {
-              exCopy.forEach((ex, i) => ex.sets.forEach((s, j) => { s.done = (i === 0 && j < 4) || (i === 1 && j < 2); }));
-            }
-          }
-          workoutsMap[wid] = { appliedVersion: CANONICAL_WORKOUTS[wid].version, exercises: exCopy };
+          workoutsMap[wid] = {
+            appliedVersion: CANONICAL_WORKOUTS[wid].version,
+            exercises: clone(CANONICAL_WORKOUTS[wid].exercises)
+          };
         });
 
-        // Custom workout template slot (populated when user creates custom routine)
         workoutsMap.CUSTOM = {
           appliedVersion: 1,
-          exercises: [
-            clone(CANONICAL_WORKOUTS['TR-01'].exercises[0]),
-            clone(CANONICAL_WORKOUTS['TR-03'].exercises[0]),
-            clone(CANONICAL_WORKOUTS['TR-02'].exercises[0]),
-            clone(CANONICAL_WORKOUTS['TR-01'].exercises[7])
-          ]
+          exercises: []
         };
 
         return {
           activeBlock: CANONICAL_WORKOUTS[defaultWorkoutId].block,
           activeWorkoutId: defaultWorkoutId,
           selectedExerciseIdx: 0,
-          clockSeconds: presetMode === 'completed' ? 2820 : presetMode === 'partial' ? 984 : 420,
-          clockRunning: presetMode !== 'completed',
-          finishedToday: presetMode === 'completed',
+          clockSeconds: 0,
+          clockRunning: false,
+          finishedToday: false,
           workouts: workoutsMap
         };
       }
@@ -514,16 +532,23 @@
         savedThemeMode: 'dark',
         savedAccentColor: 'crimson',
         customVideoUrls: {},
+        masterAuth: {
+          pin: '1308',
+          unlocked: false
+        },
+        athleteProfile: {
+          name: 'Atleta'
+        },
         betaBuild: {
-          version: 'v1.0.0-beta.1',
-          maxConcurrentUsers: 4,
-          activeSlot: 1,
+          version: 'v1.0.0-beta.2',
+          maxConcurrentUsers: null,
+          unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
           liveConnected: false
         },
-        calendarYear: 2026,
-        calendarMonth: 11,
-        selectedCalendarDate: '2026-12-26',
+        calendarYear: new Date().getFullYear(),
+        calendarMonth: new Date().getMonth(),
+        selectedCalendarDate: getTodayIso(),
         lastSavedSnapshotId: '',
         exportFormat: 'csv',
         restConfig: {
@@ -544,21 +569,14 @@
           showDetailedMetrics: true
         },
         group: {
-          name: 'Squad Academia 19h',
-          code: 'squad-oficial-84k',
+          name: 'Automate Gym',
+          code: 'automate-gym',
           showQR: false,
           copied: false,
           members: [
-            { id: 'me', name: 'Você (Thiago B.)', initials: 'TB', role: 'Master', reactions: 4, isMe: true, baseWeeklyVolume: 18450 },
-            { id: 'marina', name: 'Marina Costa', initials: 'MC', role: 'Membro', reactions: 5, isMe: false, baseWeeklyVolume: 19200 },
-            { id: 'lucas', name: 'Lucas Ferreira', initials: 'LF', role: 'Membro', reactions: 3, isMe: false, baseWeeklyVolume: 17100 },
-            { id: 'bia', name: 'Beatriz Alves', initials: 'BA', role: 'Membro', reactions: 4, isMe: false, baseWeeklyVolume: 14600 }
+            { id: 'me', name: 'Thiago Bento (Master)', initials: 'TB', role: 'Master', reactions: 0, isMe: true, isMaster: true }
           ],
-          feed: [
-            { id: 'f1', author: 'Marina Costa', text: 'Concluiu TR-06 Full Body 1 com Back off set dinâmico na última série.', time: 'há 16 min' },
-            { id: 'f2', author: 'Lucas Ferreira', text: 'Executando TR-08 Full Body 3 com Rest pause na última série.', time: 'há 4 min' },
-            { id: 'f3', author: 'Beatriz Alves', text: 'Entrou no grupo pelo link direto (sem aprovação) e iniciou TR-02 Lower.', time: 'há 38 min' }
-          ]
+          feed: []
         },
         workouts: CANONICAL_WORKOUTS,
         customWorkoutMeta: {
@@ -566,61 +584,9 @@
           defaultRuleLabel: 'Seleção personalizada da base oficial', version: 1
         },
         userLogs: {
-          me: createUserSessionState('TR-06', 'fresh'),
-          marina: createUserSessionState('TR-06', 'completed'),
-          lucas: createUserSessionState('TR-08', 'partial'),
-          bia: createUserSessionState('TR-02', 'partial')
+          me: createUserSessionState('TR-06')
         },
-        historyEntries: [
-          {
-            id: 'h-nov28', date: '2026-11-28', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-06', workoutName: 'Full Body 1', version: 1, durationMin: 56, volumeKg: 7420,
-            exercisesSnapshot: [
-              { name: 'Agachamento máquina ou hack', sets: [{ phase: 'AQ', technique: 'none', weight: 60, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 75, reps: 12 }, { phase: 'REC', technique: 'none', weight: 92.5, reps: 5 }, { phase: 'REC', technique: 'none', weight: 105, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 115, reps: 7 }, { phase: 'VAL', technique: 'back_off', weight: 97.5, reps: 9 }] },
-              { name: 'Supino inclinado barra ou halteres', sets: [{ phase: 'AQ', technique: 'none', weight: 35, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 45, reps: 12 }, { phase: 'REC', technique: 'none', weight: 55, reps: 5 }, { phase: 'REC', technique: 'none', weight: 62.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 70, reps: 7 }, { phase: 'VAL', technique: 'back_off', weight: 60, reps: 9 }] }
-            ]
-          },
-          {
-            id: 'h-dec08', date: '2026-12-08', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-01', workoutName: 'Treino 1 Upper', version: 1, durationMin: 54, volumeKg: 6810,
-            exercisesSnapshot: [
-              { name: 'Supino inclinado barra', sets: [{ phase: 'AQ', technique: 'none', weight: 35, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 45, reps: 12 }, { phase: 'REC', technique: 'none', weight: 55, reps: 5 }, { phase: 'REC', technique: 'none', weight: 62.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 70, reps: 7 }, { phase: 'VAL', technique: 'none', weight: 70, reps: 7 }] },
-              { name: 'Elevação lateral halteres', sets: [{ phase: 'REC', technique: 'none', weight: 12, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 14, reps: 10 }, { phase: 'VAL', technique: 'rest_pause', weight: 14, reps: 11 }] }
-            ]
-          },
-          {
-            id: 'h-dec15', date: '2026-12-15', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-03', workoutName: 'Treino 3 Upper', version: 1, durationMin: 52, volumeKg: 6590,
-            exercisesSnapshot: [
-              { name: 'Remada cavalinho máquina / Remada baixa', sets: [{ phase: 'AQ', technique: 'none', weight: 37.5, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 50, reps: 12 }, { phase: 'REC', technique: 'none', weight: 60, reps: 5 }, { phase: 'REC', technique: 'none', weight: 67.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 75, reps: 7 }, { phase: 'VAL', technique: 'none', weight: 75, reps: 7 }] },
-              { name: 'Crucifixo inclinado', sets: [{ phase: 'REC', technique: 'none', weight: 18, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 22, reps: 10 }, { phase: 'VAL', technique: 'drop_set', weight: 22, reps: 12 }] }
-            ]
-          },
-          {
-            id: 'h-dec22', date: '2026-12-22', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-08', workoutName: 'Treino Full Body 3', version: 1, durationMin: 58, volumeKg: 8140,
-            exercisesSnapshot: [
-              { name: 'Remada baixa triângulo', sets: [{ phase: 'AQ', technique: 'none', weight: 32.5, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 42.5, reps: 12 }, { phase: 'REC', technique: 'none', weight: 52.5, reps: 5 }, { phase: 'REC', technique: 'none', weight: 57.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 65, reps: 7 }, { phase: 'VAL', technique: 'rest_pause', weight: 65, reps: 9 }] },
-              { name: 'Leg press', sets: [{ phase: 'AQ', technique: 'none', weight: 105, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 135, reps: 12 }, { phase: 'REC', technique: 'none', weight: 167.5, reps: 5 }, { phase: 'REC', technique: 'none', weight: 190, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 210, reps: 7 }, { phase: 'VAL', technique: 'rest_pause', weight: 210, reps: 8 }] }
-            ]
-          },
-          {
-            id: 'h-dec24', date: '2026-12-24', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-07', workoutName: 'Full Body 2', version: 1, durationMin: 51, volumeKg: 6980,
-            exercisesSnapshot: [
-              { name: 'Peck deck', sets: [{ phase: 'AQ', technique: 'none', weight: 32.5, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 42.5, reps: 12 }, { phase: 'REC', technique: 'none', weight: 52.5, reps: 5 }, { phase: 'REC', technique: 'none', weight: 57.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 65, reps: 7 }, { phase: 'VAL', technique: 'none', weight: 65, reps: 7 }] },
-              { name: 'Serrote', sets: [{ phase: 'AQ', technique: 'none', weight: 16, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 20, reps: 12 }, { phase: 'REC', technique: 'none', weight: 25, reps: 5 }, { phase: 'REC', technique: 'none', weight: 30, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 32, reps: 7 }, { phase: 'VAL', technique: 'none', weight: 32, reps: 7 }] }
-            ]
-          },
-          {
-            id: 'h-dec26', date: '2026-12-26', userId: 'me', userName: 'Você (Thiago B.)',
-            workoutId: 'TR-04', workoutName: 'Treino 4 Lower', version: 1, durationMin: 55, volumeKg: 7850,
-            exercisesSnapshot: [
-              { name: 'Stiff / Banco Romano', sets: [{ phase: 'AQ', technique: 'none', weight: 42.5, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 55, reps: 12 }, { phase: 'REC', technique: 'none', weight: 67.5, reps: 5 }, { phase: 'REC', technique: 'none', weight: 77.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 85, reps: 7 }, { phase: 'VAL', technique: 'none', weight: 85, reps: 7 }] },
-              { name: 'Extensora', sets: [{ phase: 'AQ', technique: 'none', weight: 37.5, reps: 12 }, { phase: 'AQ', technique: 'none', weight: 50, reps: 12 }, { phase: 'REC', technique: 'none', weight: 60, reps: 5 }, { phase: 'REC', technique: 'none', weight: 67.5, reps: 5 }, { phase: 'VAL', technique: 'none', weight: 75, reps: 10 }, { phase: 'VAL', technique: 'drop_set', weight: 75, reps: 12 }] }
-            ]
-          }
-        ]
+        historyEntries: []
       };
 
       const appShell = document.getElementById('app-shell');
@@ -650,18 +616,18 @@
 
       const PUBLIC_BETA_URL = 'https://thiagobentto-cell.github.io/automate-gym/';
 
-      function getShareUrl(slotNum) {
+      function getShareUrl() {
         const room = encodeURIComponent(state.group.code);
-        const slotQs = slotNum ? `&slot=${slotNum}` : '';
+        const qs = state.group.code && state.group.code !== 'automate-gym' ? `?room=${room}` : '';
         try {
           if (typeof window !== 'undefined' && window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
             const host = (window.location.hostname || '').toLowerCase();
             if (host && host !== 'localhost' && host !== '127.0.0.1') {
-              return `${window.location.origin}${window.location.pathname}?room=${room}${slotQs}`;
+              return `${window.location.origin}${window.location.pathname}${qs}`;
             }
           }
         } catch (err) {}
-        return `${PUBLIC_BETA_URL}?room=${room}${slotQs}`;
+        return `${PUBLIC_BETA_URL}${qs}`;
       }
 
       function getEffectiveUserId() {
@@ -688,8 +654,11 @@
       const STORAGE_KEYS = {
         visual: 'automate_team_visual_prefs_v3',
         rest: 'automate_gym_rest_prefs_v1',
-        snapshots: 'automate_gym_snapshots_v1',
-        videos: 'automate_team_video_urls_v1'
+        snapshots: 'automate_gym_snapshots_clean_v1',
+        videos: 'automate_team_video_urls_v1',
+        master: 'automate_gym_master_auth_v1',
+        profile: 'automate_gym_profile_v1',
+        activeSession: 'automate_gym_active_session_v1'
       };
 
       function safeReadStorage(key) {
@@ -847,7 +816,7 @@
 
       function normalizeSnapshotEntry(raw) {
         const src = (raw && typeof raw === 'object') ? raw : {};
-        const dateStr = (typeof src.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.date)) ? src.date : '2026-12-29';
+        const dateStr = (typeof src.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.date)) ? src.date : getTodayIso();
         const workoutId = (typeof src.workoutId === 'string' && src.workoutId.trim()) ? src.workoutId.trim() : 'TR-06';
         const fallbackMeta = getWorkoutMeta(workoutId);
         const exListRaw = Array.isArray(src.exercisesSnapshot) ? src.exercisesSnapshot : [];
@@ -1000,12 +969,26 @@
           if (typeof window === 'undefined' || !window.location || !window.location.search) return;
           const params = new URLSearchParams(window.location.search);
           const room = params.get('room');
-          const slot = parseInt(params.get('slot'), 10);
           if (room && room.trim()) state.group.code = room.trim().slice(0, 48);
-          if (Number.isInteger(slot) && slot >= 1 && slot <= state.betaBuild.maxConcurrentUsers) {
-            state.betaBuild.activeSlot = slot;
-          }
         } catch (err) {}
+      }
+
+      function getCurrentDisplayName() {
+        if (state.accountRole === 'master') return 'Thiago Bento (Master)';
+        return (state.athleteProfile && state.athleteProfile.name && state.athleteProfile.name.trim()) ? state.athleteProfile.name.trim() : 'Atleta';
+      }
+
+      function saveActiveSession() {
+        const myLog = state.userLogs.me;
+        if (!myLog) return;
+        safeWriteStorage(STORAGE_KEYS.activeSession, {
+          activeBlock: myLog.activeBlock,
+          activeWorkoutId: myLog.activeWorkoutId,
+          selectedExerciseIdx: myLog.selectedExerciseIdx,
+          clockSeconds: myLog.clockSeconds,
+          finishedToday: myLog.finishedToday,
+          workouts: myLog.workouts
+        });
       }
 
       function broadcastBetaSync(eventType) {
@@ -1015,7 +998,8 @@
           const payload = {
             type: eventType || 'sync',
             clientId: state.betaBuild.clientId,
-            slot: state.betaBuild.activeSlot,
+            isMaster: state.accountRole === 'master',
+            name: getCurrentDisplayName(),
             room: state.group.code,
             userId: uid,
             workoutId: st.workoutMeta.id,
@@ -1039,7 +1023,7 @@
       function initBetaLiveSync() {
         try {
           if (typeof BroadcastChannel !== 'undefined') {
-            betaBroadcast = new BroadcastChannel('automate_team_beta_v1');
+            betaBroadcast = new BroadcastChannel('automate_gym_live_v2');
             betaBroadcast.onmessage = (ev) => {
               const d = ev && ev.data;
               if (!d || d.clientId === state.betaBuild.clientId || d.room !== state.group.code) return;
@@ -1054,18 +1038,12 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 clientId: state.betaBuild.clientId,
-                slot: state.betaBuild.activeSlot,
-                name: state.group.members[0] ? state.group.members[0].name : 'Beta Tester'
+                isMaster: state.accountRole === 'master',
+                name: getCurrentDisplayName()
               })
             }).then(async (res) => {
-              if (res.status === 429) {
-                showToast('Capacidade Beta atingida (4/4 usuários simultâneos).');
-                return;
-              }
               if (res.ok) {
-                const info = await res.json();
                 state.betaBuild.liveConnected = true;
-                if (info && Number.isInteger(info.slot)) state.betaBuild.activeSlot = info.slot;
                 updateHeader();
               }
             }).catch(() => {});
@@ -1114,6 +1092,36 @@
         const savedVideos = safeReadStorage(STORAGE_KEYS.videos);
         if (savedVideos && typeof savedVideos === 'object') {
           state.customVideoUrls = savedVideos;
+        }
+
+        const savedMaster = safeReadStorage(STORAGE_KEYS.master);
+        if (savedMaster && typeof savedMaster === 'object') {
+          if (typeof savedMaster.pin === 'string' && savedMaster.pin.trim().length >= 4) {
+            state.masterAuth.pin = savedMaster.pin.trim();
+          }
+          if (savedMaster.unlocked === true) {
+            state.masterAuth.unlocked = true;
+            state.accountRole = 'master';
+          }
+        }
+
+        const savedProfile = safeReadStorage(STORAGE_KEYS.profile);
+        if (savedProfile && typeof savedProfile.name === 'string' && savedProfile.name.trim()) {
+          state.athleteProfile.name = savedProfile.name.trim().slice(0, 40);
+        }
+
+        const savedSession = safeReadStorage(STORAGE_KEYS.activeSession);
+        if (savedSession && typeof savedSession === 'object' && savedSession.workouts && state.userLogs.me) {
+          state.userLogs.me.activeBlock = savedSession.activeBlock || state.userLogs.me.activeBlock;
+          state.userLogs.me.activeWorkoutId = savedSession.activeWorkoutId || state.userLogs.me.activeWorkoutId;
+          state.userLogs.me.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(savedSession.selectedExerciseIdx, 0)));
+          state.userLogs.me.clockSeconds = Math.max(0, Math.round(toFiniteNumber(savedSession.clockSeconds, 0)));
+          state.userLogs.me.finishedToday = Boolean(savedSession.finishedToday);
+          Object.keys(savedSession.workouts).forEach((wid) => {
+            if (state.userLogs.me.workouts[wid] && savedSession.workouts[wid] && Array.isArray(savedSession.workouts[wid].exercises)) {
+              state.userLogs.me.workouts[wid] = savedSession.workouts[wid];
+            }
+          });
         }
       }
 
@@ -1220,8 +1228,36 @@
         return { totalSets, doneSets, totalVolume, pct, phaseCounts, repSummary, workoutMeta, log, userWorkoutData };
       }
 
+      function getRealExerciseHistory(exName) {
+        const uid = getEffectiveUserId();
+        const target = String(exName || '').trim().toLowerCase();
+        const matching = state.historyEntries
+          .filter((h) => h.userId === uid)
+          .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        let lastSets = [];
+        let maxValWeight = 0;
+        let maxValScore = 0;
+        matching.forEach((h) => {
+          const exSnap = (h.exercisesSnapshot || []).find((e) => String(e.name || '').trim().toLowerCase() === target);
+          if (!exSnap || !Array.isArray(exSnap.sets)) return;
+          if (lastSets.length === 0) lastSets = exSnap.sets;
+          exSnap.sets.forEach((s) => {
+            if (s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0) {
+              const w = toFiniteNumber(s.weight, 0);
+              const score = w * toFiniteNumber(s.reps, 0);
+              if (w > maxValWeight) maxValWeight = w;
+              if (score > maxValScore) maxValScore = score;
+            }
+          });
+        });
+        return { lastSets, maxValWeight, maxValScore };
+      }
+
       function isSetPR(ex, set) {
-        return set.done && set.phase === 'VAL' && (set.weight * set.reps > ex.prWeight * ex.prReps);
+        if (!set || !set.done || set.phase !== 'VAL' || toFiniteNumber(set.weight, 0) <= 0) return false;
+        const hist = getRealExerciseHistory(ex ? ex.name : '');
+        if (hist.maxValScore <= 0) return false;
+        return (toFiniteNumber(set.weight, 0) * toFiniteNumber(set.reps, 0)) > hist.maxValScore;
       }
 
       function getTechBarbellSvg(svgClass) {
@@ -1343,12 +1379,14 @@
 
       function updateHeader() {
         const sub = document.getElementById('header-subtitle');
-        const cap = state.betaBuild.maxConcurrentUsers;
-        const count = state.group.members.length;
-        if (state.accountRole === 'master') {
-          sub.textContent = `by Automate Team • Master (${count}/${cap} vagas Beta)`;
-        } else {
-          sub.textContent = `by Automate Team • Beta ${state.betaBuild.version} • Vaga ${state.betaBuild.activeSlot}/${cap}`;
+        const shareBtn = document.getElementById('btn-header-share');
+        const isMaster = state.accountRole === 'master';
+        if (sub) {
+          sub.textContent = isMaster ? 'by Automate Team • Conta Master' : 'by Automate Team';
+        }
+        if (shareBtn) {
+          shareBtn.classList.toggle('hidden', !isMaster);
+          shareBtn.style.display = isMaster ? 'flex' : 'none';
         }
 
         document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -1394,7 +1432,8 @@
         const myHistory = state.historyEntries
           .filter((h) => h.userId === uid)
           .map((h) => normalizeSnapshotEntry(h));
-        const hasSavedToday = myHistory.some((h) => h.date === '2026-12-29');
+        const todayIso = getTodayIso();
+        const hasSavedToday = myHistory.some((h) => h.date === todayIso);
         const liveExtraVol = (!hasSavedToday && dayStats) ? dayStats.totalVolume : 0;
         const liveExtraSets = (!hasSavedToday && dayStats) ? dayStats.doneSets : 0;
         const liveExtraMin = (!hasSavedToday && dayStats) ? Math.floor(dayStats.log.clockSeconds / 60) : 0;
@@ -1497,7 +1536,8 @@
             </div>
           `;
         } else if (state.homeTimeFilter === 'week') {
-          const weekEntries = myHistory.filter((h) => h.date >= '2026-12-23' && h.date <= '2026-12-29');
+          const weekStartIso = getWeekStartIso();
+          const weekEntries = myHistory.filter((h) => h.date >= weekStartIso && h.date <= todayIso);
           const weekVol = weekEntries.reduce((a, h) => a + h.volumeKg, 0) + liveExtraVol;
           const weekSets = weekEntries.reduce((a, h) => a + h.completedSetsTotal, 0) + liveExtraSets;
           const weekSessions = weekEntries.length + (liveExtraSets > 0 ? 1 : 0);
@@ -1511,7 +1551,7 @@
 
           metricsHtml = `
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-[var(--muted-foreground)]">Semana Atual (23–29 Dez)</span>
+              <span class="text-xs font-bold text-[var(--muted-foreground)]">Últimos 7 dias</span>
               <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)]">${weekSessions} sessões</span>
             </div>
             <div class="grid grid-cols-3 gap-2">
@@ -1547,7 +1587,8 @@
             </div>
           `;
         } else {
-          const monthEntries = myHistory.filter((h) => h.date.startsWith('2026-12'));
+          const monthPrefixNow = todayIso.slice(0, 7);
+          const monthEntries = myHistory.filter((h) => h.date.startsWith(monthPrefixNow));
           const monthVol = monthEntries.reduce((a, h) => a + h.volumeKg, 0) + liveExtraVol;
           const monthSessions = monthEntries.length + (liveExtraSets > 0 ? 1 : 0);
           const avgVol = monthSessions > 0 ? Math.round(monthVol / monthSessions) : 0;
@@ -1562,7 +1603,7 @@
 
           metricsHtml = `
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-[var(--muted-foreground)]">Mês • Dezembro 2026</span>
+              <span class="text-xs font-bold text-[var(--muted-foreground)]">Mês • ${formatMonthYearPtBr(todayIso)}</span>
               <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-success-bg text-[var(--success)]">${monthSessions} treinos no mês</span>
             </div>
             <div class="grid grid-cols-3 gap-2">
@@ -1692,7 +1733,7 @@
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <p class="text-xs font-medium text-[var(--muted-foreground)]">Terça, 29 Dez 2026</p>
+                <p class="text-xs font-medium text-[var(--muted-foreground)]">${formatTodayPtBr()}</p>
                 <h2 class="text-lg font-bold text-[var(--foreground)] leading-tight tracking-wide">Dashboard ao Vivo</h2>
               </div>
 
@@ -1740,14 +1781,26 @@
         const uid = getEffectiveUserId();
         const stats = computeUserStats(uid);
         const { log, workoutMeta, userWorkoutData } = stats;
+        if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
+          return `
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-5 text-center space-y-3 shadow-sm">
+              <h2 class="text-base font-bold text-[var(--foreground)]">Treino Personalizado Vazio</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Escolha os exercícios da base oficial para montar sua ficha personalizada.</p>
+              <button id="btn-treinar-edit-custom" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">+ Montar Treino Personalizado</button>
+              <button data-select-workout="TR-06" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
+            </section>
+          `;
+        }
         const exIdx = Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1);
         const ex = userWorkoutData.exercises[exIdx];
+        const exHist = getRealExerciseHistory(ex.name);
         const firstPendingIdx = ex.sets.findIndex((s) => !s.done);
         const restInfo = getPrescribedRestInfo(ex);
         const exRest = getExerciseRestSummary(ex);
 
-        // Master-only athlete inspector bar (regular users only log their own workout)
-        const masterUserSwitcher = state.accountRole === 'master' ? `
+        // Master-only athlete inspector bar (only when non-master athletes exist)
+        const hasGuestAthletes = state.group.members.some((m) => !m.isMaster);
+        const masterUserSwitcher = (state.accountRole === 'master' && hasGuestAthletes) ? `
           <div class="space-y-1 pt-2 border-t border-[var(--card-border)]">
             <span class="block text-xs font-medium text-[var(--muted-foreground)]">Inspeção Master (execução individual):</span>
             <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -1870,9 +1923,16 @@
                       ${set.done ? `<span class="text-xs font-bold px-1.5 py-0.5 rounded ${setRepBadge.badgeClass}">${setRepBadge.short}</span>` : ''}
                     </div>
                     <div class="flex items-center gap-1.5">
-                      <button data-copy-prev="${sIdx}" type="button" class="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--primary)] tabular-nums cursor-pointer">
-                        Ant: ${set.prevWeight}×${set.prevReps} ↺
-                      </button>
+                      ${(() => {
+                        const prevHistSet = exHist.lastSets[sIdx];
+                        if (prevHistSet && toFiniteNumber(prevHistSet.weight, 0) > 0) {
+                          return `<button data-copy-prev="${sIdx}" type="button" class="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--primary)] tabular-nums cursor-pointer">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
+                        }
+                        if (sIdx > 0 && toFiniteNumber(ex.sets[sIdx - 1].weight, 0) > 0) {
+                          return `<button data-copy-prev="${sIdx}" type="button" class="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--primary)] tabular-nums cursor-pointer">Repetir #${sIdx} ↺</button>`;
+                        }
+                        return '';
+                      })()}
                       ${isExtraSet ? `<button data-del-set="${sIdx}" type="button" class="text-xs font-bold text-[var(--error)] px-1 cursor-pointer" title="Remover série extra">✕</button>` : ''}
                     </div>
                   </div>
@@ -2034,7 +2094,7 @@
                 <span class="text-xs text-[var(--muted-foreground)]">Passo:</span>
                 ${stepOptions}
               </div>
-              <button id="btn-copy-all-prev" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer">Copiar anterior</button>
+              ${exHist.lastSets.length > 0 ? '<button id="btn-copy-all-prev" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer">Copiar anterior</button>' : '<span class="text-xs text-[var(--muted-foreground)]">1º registro</span>'}
             </div>
 
             ${ex.lastTech !== 'none' ? `
@@ -2138,7 +2198,7 @@
             const entries = byDate[iso] || [];
             const hasWorkout = entries.length > 0;
             const isSelected = state.selectedCalendarDate === iso;
-            const isToday = iso === '2026-12-29';
+            const isToday = iso === getTodayIso();
             const tag = hasWorkout ? entries[0].workoutId : '';
 
             cells.push(`
@@ -2371,20 +2431,25 @@
               </div>
               ${getCircuitDividerSvg()}
               <div class="space-y-1.5">
-                <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-md soft-warning-bg text-[var(--warning)]">Acesso Restrito • Privacidade Ativa</span>
+                <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-md soft-warning-bg text-[var(--warning)]">Acesso Restrito • Exclusivo Master</span>
                 <h2 class="text-base font-bold text-[var(--foreground)]">Painel Administrativo — Conta Master</h2>
                 <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
-                  A seção <strong>Grupos ao Vivo</strong> (monitoramento de participantes, status em tempo real e configurações do grupo) é visível e gerenciável <strong>exclusivamente pela Conta Master</strong>.
+                  O <strong>compartilhamento do aplicativo</strong> e o monitoramento de <strong>Grupos ao Vivo</strong> são exclusivos da <strong>Conta Master (Thiago Bento)</strong>.
                 </p>
               </div>
-              <button id="btn-login-master" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-                Entrar como Conta Master (Thiago Bento)
-              </button>
+              <div class="space-y-2 text-left">
+                <label for="input-master-pin" class="block text-xs font-semibold text-[var(--muted-foreground)]">PIN da Conta Master</label>
+                <input id="input-master-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Digite o PIN Master" class="w-full h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] text-center tracking-widest" />
+                <button id="btn-login-master" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+                  Desbloquear Conta Master
+                </button>
+              </div>
             </section>
           `;
         }
 
-        const memberRows = state.group.members.map((m) => {
+        const guestMembers = state.group.members.filter((m) => !m.isMaster);
+        const memberRows = guestMembers.length > 0 ? guestMembers.map((m) => {
           const mStats = computeUserStats(m.id);
           const statusMsg = mStats.log.finishedToday
             ? `Concluiu ${mStats.workoutMeta.id} • ${formatNumber(mStats.totalVolume)} kg`
@@ -2427,7 +2492,11 @@
               ` : ''}
             </div>
           `;
-        }).join('');
+        }).join('') : `
+          <div class="p-3 rounded-xl bg-[var(--content)] border border-dashed border-[var(--border)] text-center">
+            <p class="text-xs text-[var(--muted-foreground)]">Nenhum convidado conectado em tempo real no momento. Compartilhe o link acima para convidar atletas.</p>
+          </div>
+        `;
 
         return `
           <!-- Master Mode Active Header -->
@@ -2466,17 +2535,25 @@
             </div>
           </section>
 
+          <!-- Exclusive Master Share CTA -->
+          <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-2.5 shadow-sm">
+            <div>
+              <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)] mb-1">Exclusivo Conta Master</span>
+              <h3 class="text-sm font-bold text-[var(--foreground)]">Compartilhar Automate Gym</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Somente você vê o botão <strong>Compartilhar</strong>. Usuários ilimitados e conta Master não ocupa vaga.</p>
+            </div>
+            <button id="btn-admin-open-share" type="button" class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+              Compartilhar Link do App
+            </button>
+          </section>
+
           <!-- Exclusive Master "Grupos ao Vivo" Section -->
           ${state.adminSettings.liveGroupsEnabled ? `
             <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2 shadow-sm">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h3 class="text-sm font-bold text-[var(--foreground)]">Grupos ao Vivo (${state.group.members.length}/${state.betaBuild.maxConcurrentUsers} simultâneos)</h3>
-                  <p class="text-xs text-[var(--muted-foreground)]">Build Beta ${state.betaBuild.version} • Visível apenas pela conta Master</p>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <button id="btn-simulate-pulse" type="button" class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer">↻ Pulso</button>
-                  <button id="btn-admin-open-share" type="button" class="h-9 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">+ Link</button>
+                  <h3 class="text-sm font-bold text-[var(--foreground)]">Grupos ao Vivo (${guestMembers.length} convidado${guestMembers.length === 1 ? '' : 's'})</h3>
+                  <p class="text-xs text-[var(--muted-foreground)]">Usuários ilimitados • Conta Master isenta • Visível apenas ao Master</p>
                 </div>
               </div>
               <div>${memberRows}</div>
@@ -2492,7 +2569,7 @@
           <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-1 shadow-sm">
             <h3 class="text-sm font-bold text-[var(--foreground)] mb-1">Log de Atividades do Grupo</h3>
             <div>
-              ${state.group.feed.map((item) => `
+              ${state.group.feed.length > 0 ? state.group.feed.map((item) => `
                 <div class="py-2 border-b border-[var(--card-border)] last:border-b-0">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-xs font-bold">${item.author}</span>
@@ -2500,7 +2577,19 @@
                   </div>
                   <p class="text-xs text-[var(--muted-foreground)]">${item.text}</p>
                 </div>
-              `).join('')}
+              `).join('') : `
+                <p class="text-xs text-[var(--muted-foreground)] py-2">Nenhuma atividade registrada ainda.</p>
+              `}
+            </div>
+          </section>
+
+          <!-- Master PIN Update -->
+          <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2 shadow-sm">
+            <h3 class="text-sm font-bold text-[var(--foreground)]">Segurança da Conta Master</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Altere o PIN usado para liberar o botão Compartilhar e o painel Admin neste aparelho.</p>
+            <div class="flex items-center gap-2">
+              <input id="input-new-master-pin" type="password" inputmode="numeric" placeholder="Novo PIN (mín. 4 dígitos)" class="flex-1 h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)]" />
+              <button id="btn-save-master-pin" type="button" class="h-10 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">Salvar PIN</button>
             </div>
           </section>
         `;
@@ -2962,7 +3051,7 @@
               workoutMeta.exercises[log.selectedExerciseIdx].shortName = curEx.shortName;
               workoutMeta.exercises[log.selectedExerciseIdx].muscle = curEx.muscle;
               workoutMeta.versionHistory.push({
-                version: workoutMeta.version, date: '29 Dez 2026',
+                version: workoutMeta.version, date: formatShortDatePtBr(getTodayIso()),
                 note: `Substituição: ${oldName} → ${curEx.name}.`,
                 exercises: workoutMeta.exercises.map((e) => `${e.shortName} (${e.sets.length}s)`)
               });
@@ -2987,38 +3076,12 @@
       }
 
       function openShareSheet() {
-        const isMaster = state.accountRole === 'master';
-        const cap = state.betaBuild.maxConcurrentUsers;
-        const count = state.group.members.length;
-        const isFull = count >= cap;
-
-        const avatars = isMaster
-          ? `<div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">${state.group.members.map((m) => `
-              <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--content)] border border-[var(--card-border)] shrink-0">
-                <span class="w-6 h-6 rounded-full soft-primary-bg text-[var(--primary)] text-xs font-bold flex items-center justify-center">${m.initials}</span>
-                <span class="text-xs font-medium">${m.name.split(' ')[0]}</span>
-              </div>
-            `).join('')}</div>`
-          : `<div class="p-2.5 rounded-xl bg-[var(--content)] border border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
-              Privacidade ativa: dados individuais de outros participantes são visíveis apenas para a Conta Master.
-            </div>`;
-
-        const slotCards = [1, 2, 3, 4].map((slotNum) => {
-          const member = state.group.members[slotNum - 1];
-          const isOccupied = Boolean(member);
-          const displayLabel = isOccupied
-            ? (isMaster ? member.name.split(' ')[0] : 'Ocupada')
-            : 'Disponível';
-          return `
-            <div class="p-2 rounded-xl border ${isOccupied ? 'soft-primary-bg soft-primary-border' : 'bg-[var(--content)] border-[var(--border)]'} flex items-center justify-between gap-1.5">
-              <div class="min-w-0">
-                <p class="text-xs font-bold text-[var(--foreground)]">Vaga ${slotNum}/${cap}</p>
-                <p class="text-xs text-[var(--muted-foreground)] truncate">${displayLabel}</p>
-              </div>
-              <button data-copy-slot="${slotNum}" type="button" class="shrink-0 h-7 px-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Link</button>
-            </div>
-          `;
-        }).join('');
+        if (state.accountRole !== 'master') {
+          showToast('Apenas a Conta Master pode compartilhar o aplicativo.');
+          return;
+        }
+        const shareUrl = getShareUrl();
+        const inviteText = `Acesse o Automate Gym (by Automate Team): ${shareUrl}`;
 
         const qrBlock = state.group.showQR ? `
           <div class="p-4 rounded-2xl bg-[var(--content)] border border-[var(--border)] flex flex-col items-center gap-2 animate-pop">
@@ -3042,37 +3105,33 @@
               <rect x="13" y="13" width="4" height="2" fill="var(--foreground)" />
               <rect x="15" y="17" width="5" height="3" fill="var(--foreground)" />
             </svg>
-            <p class="text-xs text-[var(--muted-foreground)] text-center">Escaneie para entrar com 1 toque</p>
+            <p class="text-xs text-[var(--muted-foreground)] text-center">Escaneie para abrir o Automate Gym</p>
           </div>
         ` : '';
 
         openSheet(`
           <div class="flex items-start justify-between gap-2">
             <div>
-              <h2 class="text-base font-bold">Build Beta Online • Até ${cap} Usuários Simultâneos</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Automate Gym (${state.betaBuild.version}) • by Automate Team • entrada direta</p>
+              <h2 class="text-base font-bold">Compartilhar Automate Gym</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">by Automate Team • Exclusivo Conta Master</p>
             </div>
             <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer">✕</button>
           </div>
 
-          <div class="p-2.5 rounded-xl ${isFull ? 'soft-warning-bg border soft-warning-border' : 'soft-success-bg border soft-success-border'} flex items-center justify-between gap-2">
-            <span class="text-xs font-bold ${isFull ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">
-              ${isFull ? `Capacidade Beta atingida (${count}/${cap} vagas ocupadas)` : `${count}/${cap} vagas ocupadas • Link direto ativo`}
+          <div class="p-2.5 rounded-xl soft-success-bg border soft-success-border">
+            <span class="text-xs font-bold text-[var(--success)]">
+              Usuários ilimitados • Conta Master não ocupa vaga
             </span>
           </div>
 
-          <div class="grid grid-cols-2 gap-1.5">${slotCards}</div>
-
-          ${avatars}
-
           <div class="space-y-2 p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)]">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-[var(--muted-foreground)]">URL geral de convite (Beta)</span>
-              ${isMaster ? '<button id="btn-regen-link" type="button" class="text-xs font-semibold text-[var(--primary)] cursor-pointer">Gerar novo código</button>' : ''}
+              <span class="text-xs font-semibold text-[var(--muted-foreground)]">Link direto do aplicativo</span>
+              <button id="btn-regen-link" type="button" class="text-xs font-semibold text-[var(--primary)] cursor-pointer">Gerar código de sala</button>
             </div>
-            <div class="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-mono break-all">${getShareUrl()}</div>
+            <div class="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-mono break-all">${shareUrl}</div>
             <button id="btn-copy-link" type="button" class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-              ${state.group.copied ? '✓ Link Copiado!' : 'Copiar Link do Build Beta'}
+              ${state.group.copied ? '✓ Link Copiado!' : 'Copiar Link do App'}
             </button>
           </div>
 
@@ -3082,99 +3141,28 @@
           </div>
 
           ${qrBlock}
-
-          ${isMaster ? `
-            <button id="btn-simulate-guest" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-dashed border-[var(--primary)] text-xs font-bold text-[var(--primary)] cursor-pointer">
-              ${isFull ? `Testar bloqueio de 5º acesso (${count}/${cap} simultâneos)` : `Simular entrada instantânea (${count}/${cap} → ${count + 1}/${cap}) →`}
-            </button>
-          ` : ''}
         `);
 
         document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
-        document.getElementById('btn-copy-link').addEventListener('click', () => copyText(getShareUrl(), true));
-        document.querySelectorAll('[data-copy-slot]').forEach((b) => {
-          b.addEventListener('click', () => {
-            const slotNum = Number(b.dataset.copySlot);
-            copyText(getShareUrl(slotNum), false);
-            showToast(`Link da Vaga ${slotNum}/${cap} copiado!`);
-          });
-        });
+        document.getElementById('btn-copy-link').addEventListener('click', () => copyText(shareUrl, true));
         const regen = document.getElementById('btn-regen-link');
         if (regen) regen.addEventListener('click', () => {
-          state.group.code = 'squad-beta-' + Math.random().toString(36).substring(2, 6);
+          state.group.code = 'ag-' + Math.random().toString(36).substring(2, 7);
           state.group.copied = false;
           openShareSheet();
-          showToast('Novo código Beta gerado!');
+          showToast('Novo código de sala gerado!');
         });
         document.getElementById('btn-toggle-qr').addEventListener('click', () => { state.group.showQR = !state.group.showQR; openShareSheet(); });
         document.getElementById('btn-share-whatsapp').addEventListener('click', () => {
-          copyText(`Teste o Build Beta do Automate Gym (${state.betaBuild.version}, by Automate Team) — até 4 usuários simultâneos: ${getShareUrl()}`, false);
-          showToast('Convite Beta pronto para enviar no WhatsApp!');
-        });
-        const simBtn = document.getElementById('btn-simulate-guest');
-        if (simBtn) simBtn.addEventListener('click', openGuestJoinSheet);
-      }
-
-      function openGuestJoinSheet() {
-        const cap = state.betaBuild.maxConcurrentUsers;
-        const count = state.group.members.length;
-        if (count >= cap) {
-          openSheet(`
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold px-2.5 py-1 rounded-lg soft-warning-bg text-[var(--warning)]">Limite Beta Atingido</span>
-              <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
-            </div>
-            <div class="p-4 rounded-2xl bg-[var(--content)] border soft-warning-border space-y-2.5 text-center">
-              <h2 class="text-base font-bold text-[var(--foreground)]">Sala Lotada (${count}/${cap} simultâneos)</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Este Build Beta está configurado para até <strong>${cap} usuários simultâneos</strong>. Libere uma vaga na aba <strong>Admin</strong> (Conta Master) para permitir uma nova entrada.</p>
-              <button id="btn-guest-goto-admin" type="button" class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Gerenciar Vagas no Admin</button>
-            </div>
-          `);
-          document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
-          document.getElementById('btn-guest-goto-admin').addEventListener('click', () => {
-            closeSheet();
-            state.activeTab = 'admin';
-            render();
-          });
-          return;
-        }
-
-        const candidates = [
-          { name: 'Camila Rocha', initials: 'CR', wid: 'TR-07' },
-          { name: 'Pedro Henrique', initials: 'PH', wid: 'TR-03' },
-          { name: 'Juliana Lima', initials: 'JL', wid: 'TR-09' }
-        ];
-        const nextGuest = candidates.find((c) => !state.group.members.some((m) => m.name === c.name)) || {
-          name: 'Atleta #' + (state.group.members.length + 1), initials: 'A' + (state.group.members.length + 1), wid: 'TR-01'
-        };
-
-        openSheet(`
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold px-2.5 py-1 rounded-lg soft-primary-bg text-[var(--primary)]">Preview do Link Recebido (${count + 1}/${cap})</span>
-            <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
-          </div>
-          <div class="p-4 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-3 text-center">
-            <h2 class="text-base font-bold">${state.group.name}</h2>
-            <p class="text-xs text-[var(--muted-foreground)]">Entrada imediata com 1 toque (vaga ${count + 1} de ${cap} no Build Beta).</p>
-            <div class="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] text-xs">Entrando como <strong>${nextGuest.name}</strong></div>
-            <button id="btn-accept-instant" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">Entrar Agora com 1 Toque</button>
-          </div>
-        `);
-
-        document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
-        document.getElementById('btn-accept-instant').addEventListener('click', () => {
-          if (state.group.members.length >= state.betaBuild.maxConcurrentUsers) {
-            showToast('Capacidade máxima Beta atingida (4/4 simultâneos).');
-            closeSheet();
-            return;
-          }
-          const gid = 'guest-' + Date.now();
-          state.group.members.push({ id: gid, name: nextGuest.name, initials: nextGuest.initials, role: 'Membro', reactions: 1, isMe: false, baseWeeklyVolume: 4800 });
-          state.userLogs[gid] = createUserSessionState(nextGuest.wid, 'partial');
-          state.group.feed.unshift({ id: 'f-' + Date.now(), author: nextGuest.name, text: `Entrou pelo link direto (${state.group.members.length}/${cap}) e iniciou ${nextGuest.wid}.`, time: 'agora' });
-          closeSheet();
-          render();
-          showToast(`${nextGuest.name} entrou na vaga ${state.group.members.length}/${cap}!`);
+          copyText(inviteText, false);
+          try {
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+              navigator.share({ title: 'Automate Gym', text: 'Acesse o Automate Gym (by Automate Team):', url: shareUrl }).catch(() => {});
+            } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+              window.open(`https://wa.me/?text=${encodeURIComponent(inviteText)}`, '_blank', 'noopener,noreferrer');
+            }
+          } catch (err) {}
+          showToast('Convite pronto para enviar!');
         });
       }
 
@@ -3239,7 +3227,7 @@
             w.version += 1;
             w.exercises = clone(draftEx);
             w.versionHistory.push({
-              version: w.version, date: '29 Dez 2026',
+              version: w.version, date: formatShortDatePtBr(getTodayIso()),
               note: changeNote.trim() || `Atualização v${w.version}`,
               exercises: w.exercises.map((e) => `${e.shortName} (${e.sets.length}s)`)
             });
@@ -3313,14 +3301,12 @@
 
         function formatNowSavedAt() {
           const d = new Date();
-          const hh = String(d.getHours()).padStart(2, '0');
-          const mm = String(d.getMinutes()).padStart(2, '0');
-          return `29/12/2026 ${hh}:${mm}`;
+          return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
         }
 
         function drawConfirm() {
           const stats = computeUserStats(uid);
-          const activeMember = state.group.members.find((m) => m.id === uid) || state.group.members[0];
+          const activeMemberName = uid === 'me' ? getCurrentDisplayName() : ((state.group.members.find((m) => m.id === uid) || {}).name || getCurrentDisplayName());
           const rs = stats.repSummary;
           const repBadge = getRepAchievementMeta(rs.status);
           const repPct = rs.doneCount > 0 ? Math.min(100, rs.adherencePct) : 0;
@@ -3330,7 +3316,7 @@
             <div class="flex items-start justify-between gap-2">
               <div>
                 <h2 class="text-base font-bold text-[var(--foreground)]">Finalizar & Salvar Snapshot</h2>
-                <p class="text-xs text-[var(--muted-foreground)]">2026-12-29 • ${escapeHtml(activeMember.name)}</p>
+                <p class="text-xs text-[var(--muted-foreground)]">${getTodayIso()} • ${escapeHtml(activeMemberName)}</p>
               </div>
               <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold flex items-center justify-center cursor-pointer">✕</button>
             </div>
@@ -3408,7 +3394,9 @@
           document.getElementById('btn-commit-snapshot').addEventListener('click', () => {
             try {
               const latestStats = computeUserStats(uid);
-              const latestMember = state.group.members.find((m) => m.id === uid) || state.group.members[0];
+              const latestMember = uid === 'me'
+                ? { id: 'me', name: getCurrentDisplayName() }
+                : (state.group.members.find((m) => m.id === uid) || { id: uid, name: getCurrentDisplayName() });
               latestStats.log.finishedToday = true;
               latestStats.log.clockRunning = false;
               state.restTimer.active = false;
@@ -3440,7 +3428,7 @@
 
               const rawSnap = {
                 id: 'h-' + Date.now(),
-                date: '2026-12-29',
+                date: getTodayIso(),
                 userId: latestMember.id,
                 userName: latestMember.name,
                 workoutId: latestStats.workoutMeta.id,
@@ -3470,6 +3458,7 @@
               else state.historyEntries.push(validatedSnap);
 
               const persistedOk = saveHistorySnapshots();
+              saveActiveSession();
               state.lastSavedSnapshotId = validatedSnap.id;
               syncHomeWithWorkout(validatedSnap.workoutId);
               state.calendarYear = Number(validatedSnap.date.slice(0, 4)) || 2026;
@@ -3631,7 +3620,12 @@
           if (gotoCal) gotoCal.onclick = () => { state.activeTab = 'historico'; state.historySubTab = 'calendario'; render(); };
 
           const heroStart = document.getElementById('btn-hero-start');
-          if (heroStart) heroStart.onclick = () => { state.activeTab = 'treinar'; render(); };
+          if (heroStart) heroStart.onclick = () => {
+            if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
+            saveActiveSession();
+            state.activeTab = 'treinar';
+            render();
+          };
 
           document.querySelectorAll('[data-jump-ex]').forEach((btn) => {
             btn.onclick = () => {
@@ -3653,6 +3647,21 @@
         if (state.activeTab === 'treinar') {
           const uid = getEffectiveUserId();
           const { log, workoutMeta, userWorkoutData } = getActiveWorkoutContext(uid);
+          const editCustEmpty = document.getElementById('btn-treinar-edit-custom');
+          if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
+            if (editCustEmpty) editCustEmpty.onclick = openCustomWorkoutBuilder;
+            document.querySelectorAll('[data-select-workout]').forEach((btn) => {
+              btn.onclick = () => {
+                const wid = btn.dataset.selectWorkout;
+                log.activeWorkoutId = wid;
+                log.activeBlock = wid === 'CUSTOM' ? 'custom' : state.workouts[wid].block;
+                log.selectedExerciseIdx = 0;
+                saveActiveSession();
+                render();
+              };
+            });
+            return;
+          }
           const ex = userWorkoutData.exercises[Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1)];
           const restInfo = getPrescribedRestInfo(ex);
 
@@ -3731,9 +3740,16 @@
 
           const copyAll = document.getElementById('btn-copy-all-prev');
           if (copyAll) copyAll.onclick = () => {
-            ex.sets.forEach((s) => { if (!s.done) { s.weight = s.prevWeight; s.reps = s.prevReps; } });
+            const hist = getRealExerciseHistory(ex.name);
+            ex.sets.forEach((s, idx) => {
+              if (!s.done && hist.lastSets[idx]) {
+                s.weight = hist.lastSets[idx].weight;
+                s.reps = hist.lastSets[idx].reps;
+              }
+            });
+            saveActiveSession();
             render();
-            showToast('Valores anteriores aplicados!');
+            showToast('Valores do último registro real aplicados!');
           };
 
           document.querySelectorAll('[data-set-tech]').forEach((sel) => {
@@ -3758,8 +3774,18 @@
 
           document.querySelectorAll('[data-copy-prev]').forEach((btn) => {
             btn.onclick = () => {
-              const s = ex.sets[Number(btn.dataset.copyPrev)];
-              s.weight = s.prevWeight; s.reps = s.prevReps; render();
+              const idx = Number(btn.dataset.copyPrev);
+              const s = ex.sets[idx];
+              const hist = getRealExerciseHistory(ex.name);
+              if (hist.lastSets[idx] && toFiniteNumber(hist.lastSets[idx].weight, 0) > 0) {
+                s.weight = hist.lastSets[idx].weight;
+                s.reps = hist.lastSets[idx].reps;
+              } else if (idx > 0) {
+                s.weight = ex.sets[idx - 1].weight;
+                s.reps = ex.sets[idx - 1].reps;
+              }
+              saveActiveSession();
+              render();
             };
           });
 
@@ -3777,6 +3803,7 @@
               const [i, d] = btn.dataset.adjWeight.split(':');
               const s = ex.sets[Number(i)];
               s.weight = Math.max(0, Math.round((s.weight + Number(d) * state.weightStep) * 10) / 10);
+              saveActiveSession();
               render();
             };
           });
@@ -3786,6 +3813,7 @@
               const [i, d] = btn.dataset.adjReps.split(':');
               const s = ex.sets[Number(i)];
               s.reps = Math.max(1, s.reps + Number(d));
+              saveActiveSession();
               render();
             };
           });
@@ -3803,9 +3831,11 @@
               const s = ex.sets[sIdx];
               s.done = !s.done;
               if (s.done) {
+                if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
                 const timerMsg = startRestTimerForSet(ex, s, sIdx);
                 showToast(isSetPR(ex, s) ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`);
               }
+              saveActiveSession();
               broadcastBetaSync(s.done ? 'set_done' : 'set_undo');
               render();
             };
@@ -3889,19 +3919,45 @@
         }
 
         if (state.activeTab === 'admin') {
-          const loginMaster = document.getElementById('btn-login-master');
-          if (loginMaster) loginMaster.onclick = () => {
+          const pinInput = document.getElementById('input-master-pin');
+          const tryUnlockMaster = () => {
+            const entered = pinInput ? pinInput.value.trim() : '';
+            if (entered !== state.masterAuth.pin) {
+              showToast('PIN Master incorreto.');
+              return;
+            }
             state.accountRole = 'master';
+            state.masterAuth.unlocked = true;
+            safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: true });
             render();
-            showToast('Autenticado como Conta Master (Thiago Bento).');
+            showToast('Conta Master desbloqueada! Botão Compartilhar liberado.');
           };
+          const loginMaster = document.getElementById('btn-login-master');
+          if (loginMaster) loginMaster.onclick = tryUnlockMaster;
+          if (pinInput) pinInput.onkeydown = (e) => { if (e.key === 'Enter') tryUnlockMaster(); };
 
           const logoutMaster = document.getElementById('btn-logout-master');
           if (logoutMaster) logoutMaster.onclick = () => {
             state.accountRole = 'user';
+            state.masterAuth.unlocked = false;
             state.activeUserId = 'me';
+            safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
             render();
-            showToast('Retornado ao modo Usuário Comum.');
+            showToast('Modo Atleta ativado. Botão Compartilhar ocultado.');
+          };
+
+          const savePinBtn = document.getElementById('btn-save-master-pin');
+          if (savePinBtn) savePinBtn.onclick = () => {
+            const newPinEl = document.getElementById('input-new-master-pin');
+            const newPin = newPinEl ? newPinEl.value.trim() : '';
+            if (newPin.length < 4) {
+              showToast('Use um PIN com pelo menos 4 dígitos.');
+              return;
+            }
+            state.masterAuth.pin = newPin;
+            safeWriteStorage(STORAGE_KEYS.master, { pin: newPin, unlocked: true });
+            if (newPinEl) newPinEl.value = '';
+            showToast('PIN Master atualizado com sucesso!');
           };
 
           const tLive = document.getElementById('btn-toggle-live-groups');
@@ -3916,20 +3972,7 @@
           const adminShare = document.getElementById('btn-admin-open-share');
           if (adminShare) adminShare.onclick = openShareSheet;
 
-          const pulseBtn = document.getElementById('btn-simulate-pulse');
-          if (pulseBtn) pulseBtn.onclick = () => {
-            const target = state.group.members.find((m) => !m.isMe && !getUserLog(m.id).finishedToday) || state.group.members[2];
-            if (target) {
-              const ctx = getActiveWorkoutContext(target.id);
-              const ex = ctx.userWorkoutData.exercises.find((e) => e.sets.some((s) => !s.done));
-              if (ex) {
-                const pending = ex.sets.find((s) => !s.done);
-                if (pending) pending.done = true;
-                showToast(`${target.name.split(' ')[0]} concluiu uma série ao vivo!`);
-              }
-              render();
-            }
-          };
+          // Live updates arrive via BroadcastChannel / SSE (no simulated pulse data)
 
           document.querySelectorAll('[data-react-member]').forEach((btn) => {
             btn.onclick = () => {

@@ -5,9 +5,8 @@ const path = require('path');
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const MAX_CONCURRENT_USERS = 4;
 const CLIENT_TTL_MS = 10 * 60 * 1000;
-const VERSION = 'v1.0.0-beta.1';
+const VERSION = 'v1.0.0-beta.2';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -22,15 +21,15 @@ const MIME = {
   '.ico': 'image/x-icon'
 };
 
-// In-memory rooms keyed by room code
+// In-memory rooms keyed by room code (unlimited users, Master exempt)
 const rooms = new Map();
 
 function getRoom(code) {
-  const safeCode = String(code || 'squad-oficial-84k').trim().slice(0, 48) || 'squad-oficial-84k';
+  const safeCode = String(code || 'automate-gym').trim().slice(0, 48) || 'automate-gym';
   if (!rooms.has(safeCode)) {
     rooms.set(safeCode, {
       code: safeCode,
-      members: new Map(), // clientId -> { clientId, slot, name, lastSeen, state }
+      members: new Map(), // clientId -> { clientId, isMaster, name, lastSeen, state }
       clients: new Set()  // active SSE responses
     });
   }
@@ -45,18 +44,23 @@ function getRoom(code) {
 }
 
 function serializeRoom(room) {
+  const allMembers = [...room.members.values()].map((m) => ({
+    clientId: m.clientId,
+    isMaster: Boolean(m.isMaster),
+    name: m.name,
+    lastSeen: m.lastSeen,
+    state: m.state || null
+  }));
+  const guestCount = allMembers.filter((m) => !m.isMaster).length;
   return {
     code: room.code,
     version: VERSION,
-    maxConcurrentUsers: MAX_CONCURRENT_USERS,
-    activeUsers: room.members.size,
-    members: [...room.members.values()].map((m) => ({
-      clientId: m.clientId,
-      slot: m.slot,
-      name: m.name,
-      lastSeen: m.lastSeen,
-      state: m.state || null
-    }))
+    maxConcurrentUsers: null,
+    unlimitedUsers: true,
+    masterExempt: true,
+    activeUsers: guestCount,
+    totalConnections: allMembers.length,
+    members: allMembers
   };
 }
 
@@ -100,17 +104,6 @@ function readJsonBody(req) {
   });
 }
 
-function allocateSlot(room, requestedSlot) {
-  const used = new Set([...room.members.values()].map((m) => m.slot));
-  if (Number.isInteger(requestedSlot) && requestedSlot >= 1 && requestedSlot <= MAX_CONCURRENT_USERS && !used.has(requestedSlot)) {
-    return requestedSlot;
-  }
-  for (let s = 1; s <= MAX_CONCURRENT_USERS; s++) {
-    if (!used.has(s)) return s;
-  }
-  return 1;
-}
-
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
@@ -121,7 +114,9 @@ const server = http.createServer(async (req, res) => {
       app: 'Automate Gym',
       creator: 'Automate Team',
       version: VERSION,
-      maxConcurrentUsers: MAX_CONCURRENT_USERS,
+      maxConcurrentUsers: null,
+      unlimitedUsers: true,
+      masterExempt: true,
       activeRooms: rooms.size
     });
   }
@@ -141,21 +136,10 @@ const server = http.createServer(async (req, res) => {
       const clientId = String(body.clientId || '').trim() || ('cli-' + Date.now() + '-' + Math.floor(Math.random() * 1000));
       const existing = room.members.get(clientId);
 
-      if (!existing && room.members.size >= MAX_CONCURRENT_USERS) {
-        return sendJson(res, 429, {
-          ok: false,
-          error: 'MAX_4_USERS_REACHED',
-          message: `Capacidade máxima do Build Beta atingida (${MAX_CONCURRENT_USERS}/${MAX_CONCURRENT_USERS} usuários simultâneos).`,
-          maxConcurrentUsers: MAX_CONCURRENT_USERS,
-          activeUsers: room.members.size
-        });
-      }
-
-      const slot = existing ? existing.slot : allocateSlot(room, Number(body.slot));
       const record = {
         clientId,
-        slot,
-        name: String(body.name || `Atleta Vaga ${slot}`).slice(0, 60),
+        isMaster: Boolean(body.isMaster),
+        name: String(body.name || 'Atleta').slice(0, 60),
         lastSeen: Date.now(),
         state: existing ? existing.state : null
       };
@@ -163,7 +147,7 @@ const server = http.createServer(async (req, res) => {
 
       const snapshot = serializeRoom(room);
       broadcast(room, { type: 'join', ...snapshot });
-      return sendJson(res, 200, { ok: true, clientId, slot, ...snapshot });
+      return sendJson(res, 200, { ok: true, clientId, ...snapshot });
     }
 
     if (action === 'leave' && req.method === 'POST') {
@@ -181,17 +165,10 @@ const server = http.createServer(async (req, res) => {
       const clientId = String(body.clientId || '').trim();
       if (clientId) {
         const existing = room.members.get(clientId);
-        if (!existing && room.members.size >= MAX_CONCURRENT_USERS) {
-          return sendJson(res, 429, {
-            ok: false,
-            error: 'MAX_4_USERS_REACHED',
-            maxConcurrentUsers: MAX_CONCURRENT_USERS
-          });
-        }
         room.members.set(clientId, {
           clientId,
-          slot: existing ? existing.slot : allocateSlot(room, Number(body.slot)),
-          name: existing ? existing.name : String(body.name || 'Atleta Beta').slice(0, 60),
+          isMaster: body.isMaster !== undefined ? Boolean(body.isMaster) : Boolean(existing && existing.isMaster),
+          name: body.name ? String(body.name).slice(0, 60) : (existing ? existing.name : 'Atleta'),
           lastSeen: Date.now(),
           state: {
             workoutId: body.workoutId || null,
@@ -232,7 +209,6 @@ const server = http.createServer(async (req, res) => {
 
   fs.readFile(filePath, (err, content) => {
     if (err) {
-      // SPA fallback to index.html
       fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (err2, fallback) => {
         if (err2) {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -254,5 +230,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Automate Gym Build Beta (${VERSION}) by Automate Team listening on http://${HOST}:${PORT} (MAX_CONCURRENT_USERS=${MAX_CONCURRENT_USERS})`);
+  console.log(`Automate Gym (${VERSION}) by Automate Team listening on http://${HOST}:${PORT} (unlimited users, Master exempt)`);
 });
