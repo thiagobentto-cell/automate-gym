@@ -1,4 +1,4 @@
-# Automate Team App (TEAM GYM) — Build Beta (`v1.0.0-beta.1`)
+# Automate Gym — Build Beta (`v1.0.0-beta.1`) • by Automate Team
 
 Ambiente pré-teste online consolidando todas as funcionalidades e especificações das Seções 5 a 10:
 - **Identidade Visual Nativa**: Modo Escuro preto fosco (`#0F0F10`) + Vermelho Fênix/Crimson (`#B42335`), emblema vetorial *Tech-Circuit Barbell* com pulso sutil nos nós e tipografia geométrica.
@@ -27,10 +27,10 @@ Por padrão inicia na porta `4173` (`PORT` configurável via variável de ambien
 ## Publicação Externa (GitHub Pages)
 
 Link público ativo para testes em campo:
-- **Principal**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k`
-- **Vaga 1/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=1`
-- **Vaga 2/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=2`
-- **Vaga 3/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=3`
-- **Vaga 4/4**: `https://thiagobentto-cell.github.io/automate-team-app/?room=squad-oficial-84k&slot=4`
+- **Principal**: `https://thiagobentto-cell.github.io/automate-gym/?room=squad-oficial-84k`
+- **Vaga 1/4**: `https://thiagobentto-cell.github.io/automate-gym/?room=squad-oficial-84k&slot=1`
+- **Vaga 2/4**: `https://thiagobentto-cell.github.io/automate-gym/?room=squad-oficial-84k&slot=2`
+- **Vaga 3/4**: `https://thiagobentto-cell.github.io/automate-gym/?room=squad-oficial-84k&slot=3`
+- **Vaga 4/4**: `https://thiagobentto-cell.github.io/automate-gym/?room=squad-oficial-84k&slot=4`
 
 Repositório Git pronto para publicar também o servidor tempo real `server.js` em **Render**, **Railway** ou **Fly.io** (no GitHub Pages o app opera em modo estático client-side com `BroadcastChannel` e `localStorage`, sem erros de rede).

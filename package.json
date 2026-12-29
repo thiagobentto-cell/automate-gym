@@ -1,7 +1,7 @@
 {
-  "name": "automate-team-app-beta",
+  "name": "automate-gym-beta",
   "version": "1.0.0-beta.1",
-  "description": "Build Beta online do Automate Team App (TEAM GYM) com limite de até 4 usuários simultâneos, SSE em tempo real, timer automático universal, vídeos de referência por exercício e temas WCAG AAA/AA.",
+  "description": "Build Beta online do Automate Gym (criado pela Automate Team) com limite de até 4 usuários simultâneos, SSE em tempo real, timer automático universal, vídeos de referência por exercício e temas WCAG AAA/AA.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

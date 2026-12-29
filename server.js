@@ -118,7 +118,8 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/beta/info' && req.method === 'GET') {
     return sendJson(res, 200, {
       ok: true,
-      app: 'Automate Team App (TEAM GYM)',
+      app: 'Automate Gym',
+      creator: 'Automate Team',
       version: VERSION,
       maxConcurrentUsers: MAX_CONCURRENT_USERS,
       activeRooms: rooms.size
@@ -253,5 +254,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Automate Team App Build Beta (${VERSION}) listening on http://${HOST}:${PORT} (MAX_CONCURRENT_USERS=${MAX_CONCURRENT_USERS})`);
+  console.log(`Automate Gym Build Beta (${VERSION}) by Automate Team listening on http://${HOST}:${PORT} (MAX_CONCURRENT_USERS=${MAX_CONCURRENT_USERS})`);
 });

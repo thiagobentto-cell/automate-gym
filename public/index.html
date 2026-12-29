@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Automate Team App — TEAM GYM • Base Oficial</title>
-  <meta name="description" content="Protótipo mobile do Automate Team App (TEAM GYM) em Dark Mode permanente + Crimson com 9 treinos oficiais (74 exercícios), filtro temporal, carregamento sob demanda e painel administrativo exclusivo da conta master." />
+  <title>Automate Gym — Build Beta • by Automate Team</title>
+  <meta name="description" content="Automate Gym (criado pela Automate Team) em Dark Mode + Crimson com 9 treinos oficiais (74 exercícios), timer automático universal, vídeos de referência e Build Beta para até 4 usuários simultâneos." />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     body {
@@ -112,10 +112,10 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 leading-none">
             <span class="text-sm brand-wordmark-automate truncate">AUTOMATE</span>
+            <span class="text-xs brand-wordmark-sub leading-none">GYM</span>
             <span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0 leading-none">BETA</span>
           </div>
-          <p class="text-xs brand-wordmark-sub leading-tight truncate mt-0.5">TEAM APP</p>
-          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] truncate leading-tight">TEAM GYM • Beta (4 vagas)</p>
+          <p id="header-subtitle" class="text-xs text-[var(--muted-foreground)] truncate leading-tight mt-1">by Automate Team • Beta (4 vagas)</p>
         </div>
       </div>
 
@@ -648,7 +648,7 @@
         return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
       }
 
-      const PUBLIC_BETA_URL = 'https://thiagobentto-cell.github.io/automate-team-app/';
+      const PUBLIC_BETA_URL = 'https://thiagobentto-cell.github.io/automate-gym/';
 
       function getShareUrl(slotNum) {
         const room = encodeURIComponent(state.group.code);
@@ -1346,9 +1346,9 @@
         const cap = state.betaBuild.maxConcurrentUsers;
         const count = state.group.members.length;
         if (state.accountRole === 'master') {
-          sub.textContent = `TEAM GYM • Master (${count}/${cap} vagas Beta)`;
+          sub.textContent = `by Automate Team • Master (${count}/${cap} vagas Beta)`;
         } else {
-          sub.textContent = `TEAM GYM • Beta ${state.betaBuild.version} • Vaga ${state.betaBuild.activeSlot}/${cap}`;
+          sub.textContent = `by Automate Team • Beta ${state.betaBuild.version} • Vaga ${state.betaBuild.activeSlot}/${cap}`;
         }
 
         document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -2086,18 +2086,18 @@
         if (state.exportFormat === 'csv') {
           const header = 'data,usuario,treino_id,treino,versao,exercicio,serie,fase,tecnica,carga_kg,reps,volume_kg,meta_faixa,meta_reps,reps_reais';
           const lines = rows.map((r) => `${r.data},"${r.usuario}",${r.treino_id},"${r.treino}",${r.versao},"${r.exercicio}",${r.serie},"${r.fase}","${r.tecnica}",${r.carga_kg},${r.reps},${r.volume_kg},"${r.meta_faixa}",${r.meta_reps},${r.reps_reais}`);
-          return { mime: 'text/csv;charset=utf-8;', filename: 'automate_team_historico.csv', text: [header, ...lines].join('\n') };
+          return { mime: 'text/csv;charset=utf-8;', filename: 'automate_gym_historico.csv', text: [header, ...lines].join('\n') };
         }
         if (state.exportFormat === 'json') {
           const payload = {
-            projeto: 'Automate Team App (TEAM GYM)', fonte: 'Treino Thiago Bento_13-08.xlsx',
+            projeto: 'Automate Gym', empresa: 'Automate Team', fonte: 'Treino Thiago Bento_13-08.xlsx',
             treinosVigentes: Object.values(state.workouts).map((w) => ({ id: w.id, nome: w.name, bloco: w.block, versao: w.version, historicoVersoes: w.versionHistory })),
             sessoesHistoricasImutaveis: normalizedEntries
           };
-          return { mime: 'application/json;charset=utf-8;', filename: 'automate_team_backup.json', text: JSON.stringify(payload, null, 2) };
+          return { mime: 'application/json;charset=utf-8;', filename: 'automate_gym_backup.json', text: JSON.stringify(payload, null, 2) };
         }
         const summaryLines = normalizedEntries.map((h) => `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min`);
-        return { mime: 'text/plain;charset=utf-8;', filename: 'automate_team_relatorio.txt', text: `Automate Team App (TEAM GYM) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n') };
+        return { mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n') };
       }
 
       function renderHistorico() {
@@ -2365,7 +2365,8 @@
                 </div>
                 <div class="leading-tight">
                   <p class="text-sm brand-wordmark-automate">AUTOMATE</p>
-                  <p class="text-xs brand-wordmark-sub mt-0.5">TEAM GYM</p>
+                  <p class="text-xs brand-wordmark-sub mt-0.5">GYM</p>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">by Automate Team</p>
                 </div>
               </div>
               ${getCircuitDividerSvg()}
@@ -3049,7 +3050,7 @@
           <div class="flex items-start justify-between gap-2">
             <div>
               <h2 class="text-base font-bold">Build Beta Online • Até ${cap} Usuários Simultâneos</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Versão ${state.betaBuild.version} • entrada direta sem aprovação</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Automate Gym (${state.betaBuild.version}) • by Automate Team • entrada direta</p>
             </div>
             <button id="btn-close-sheet" type="button" class="w-9 h-9 rounded-xl bg-[var(--content)] text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer">✕</button>
           </div>
@@ -3107,7 +3108,7 @@
         });
         document.getElementById('btn-toggle-qr').addEventListener('click', () => { state.group.showQR = !state.group.showQR; openShareSheet(); });
         document.getElementById('btn-share-whatsapp').addEventListener('click', () => {
-          copyText(`Teste o Build Beta do Automate Team App (${state.betaBuild.version}) — até 4 usuários simultâneos: ${getShareUrl()}`, false);
+          copyText(`Teste o Build Beta do Automate Gym (${state.betaBuild.version}, by Automate Team) — até 4 usuários simultâneos: ${getShareUrl()}`, false);
           showToast('Convite Beta pronto para enviar no WhatsApp!');
         });
         const simBtn = document.getElementById('btn-simulate-guest');
