@@ -7,7 +7,7 @@ Aplicativo oficial **Automate Gym** (criado pela **Automate Team**) com base ofi
 - **Vídeos de Referência (YouTube)**: Botão compacto `▶ Vídeo` ao lado do título de cada um dos 74 exercícios, com pontos-chave de execução e URL customizável salva em `localStorage`.
 - **Base Limpa (Sem Dados Fictícios)**: Zero atletas, feeds, cargas ou históricos pré-preenchidos; todos os registros, `"Ant:"`, `"PR!"` e calendário usam exclusivamente dados e datas reais do dispositivo.
 - **Usuários Ilimitados (Conta Master Isenta)**: Sem trava de número máximo de usuários simultâneos tanto no app quanto em `server.js`.
-- **Compartilhamento Exclusivo Master**: O botão **Compartilhar** e a seção **Grupos ao Vivo** ficam completamente ocultos para usuários comuns e são liberados apenas após desbloqueio da **Conta Master** na aba `Admin` com PIN (padrão `1308`, alterável nas configurações Master).
+- **Compartilhamento Exclusivo Master**: O botão **Compartilhar** e a seção **Grupos ao Vivo** ficam completamente ocultos para usuários comuns e são liberados apenas após desbloqueio da **Conta Master** na aba `Admin` com PIN (`9890`, alterável nas configurações Master).
 
 ## Link Público Oficial
 
