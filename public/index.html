@@ -190,6 +190,17 @@
     .google-cta-shadow {
       box-shadow: 0 12px 28px -10px color-mix(in srgb, var(--primary) 65%, transparent);
     }
+    .hero-glow-card {
+      background: linear-gradient(150deg, color-mix(in srgb, var(--primary) 17%, var(--card)) 0%, var(--card) 68%);
+      box-shadow: 0 14px 32px -18px color-mix(in srgb, var(--primary) 45%, transparent);
+    }
+    .boot-comfort-card {
+      background: linear-gradient(180deg, color-mix(in srgb, var(--content) 55%, var(--card)) 0%, var(--card) 100%);
+      box-shadow: 0 16px 36px -20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .boot-halo-soft {
+      background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--primary) 22%, transparent) 0%, color-mix(in srgb, var(--circuit-deep, #481018) 28%, transparent) 48%, transparent 76%);
+    }
   </style>
   <meta name="theme-color" content="#0f0f10" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -789,7 +800,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.7.1-alarm',
+          version: 'v1.8.0-ux',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -843,6 +854,9 @@
           overrideFixedVal: false
         },
         showExRestQuickEdit: false,
+        treinarSwitcherOpen: false,
+        showAllDoneSets: false,
+        showPlateHelper: false,
         restTimer: {
           active: false, paused: false, seconds: 90, total: 90,
           phase: 'VAL', modeLabel: 'Descanso padrão', postSetSec: 90, postSetLabel: '01:30'
@@ -2276,6 +2290,30 @@
         };
       }
 
+      function calcEpley1Rm(kg, reps) {
+        const w = toFiniteNumber(kg, 0);
+        const r = toFiniteNumber(reps, 0);
+        if (w <= 0 || r <= 0) return 0;
+        return Math.round(w * (1 + r / 30) * 10) / 10;
+      }
+
+      function computePlateBreakdown(totalKg) {
+        const w = toFiniteNumber(totalKg, 0);
+        const barKg = 20;
+        if (w <= barKg) return ['Somente barra (20 kg) ou halter'];
+        let perSide = (w - barKg) / 2;
+        const plates = [20, 15, 10, 5, 2.5, 1.25];
+        const out = [];
+        plates.forEach((p) => {
+          while (perSide >= p - 0.01) {
+            out.push(`${p} kg`);
+            perSide -= p;
+          }
+        });
+        if (perSide > 0.05) out.push(`+${Math.round(perSide * 100) / 100} kg micro`);
+        return out.length ? out : ['Ajuste fino'];
+      }
+
       function getRealExerciseHistory(exName) {
         const uid = getEffectiveUserId();
         const target = String(exName || '').trim().toLowerCase();
@@ -2283,29 +2321,141 @@
           .filter((h) => h.userId === uid)
           .sort((a, b) => String(b.date).localeCompare(String(a.date)));
         let lastSets = [];
+        let lastBestValSet = null;
         let maxValWeight = 0;
         let maxValScore = 0;
+        let maxVal1Rm = 0;
         matching.forEach((h) => {
           const exSnap = (h.exercisesSnapshot || []).find((e) => String(e.name || '').trim().toLowerCase() === target);
           if (!exSnap || exSnap.status === 'abandoned' || !Array.isArray(exSnap.sets) || exSnap.sets.length === 0) return;
-          if (lastSets.length === 0) lastSets = exSnap.sets;
+          if (lastSets.length === 0) {
+            lastSets = exSnap.sets;
+            let bestSet1Rm = 0;
+            exSnap.sets.forEach((s) => {
+              if (s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0) {
+                const rm = calcEpley1Rm(s.weight, s.reps);
+                if (rm >= bestSet1Rm) {
+                  bestSet1Rm = rm;
+                  lastBestValSet = s;
+                }
+              }
+            });
+          }
           exSnap.sets.forEach((s) => {
             if (s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0) {
               const w = toFiniteNumber(s.weight, 0);
-              const score = w * toFiniteNumber(s.reps, 0);
+              const r = toFiniteNumber(s.reps, 0);
+              const score = w * r;
+              const est1Rm = calcEpley1Rm(w, r);
               if (w > maxValWeight) maxValWeight = w;
               if (score > maxValScore) maxValScore = score;
+              if (est1Rm > maxVal1Rm) maxVal1Rm = est1Rm;
             }
           });
         });
-        return { lastSets, maxValWeight, maxValScore };
+        return { lastSets, lastBestValSet, maxValWeight, maxValScore, maxVal1Rm };
       }
 
       function isSetPR(ex, set) {
         if (!set || !set.done || set.phase !== 'VAL' || toFiniteNumber(set.weight, 0) <= 0) return false;
         const hist = getRealExerciseHistory(ex ? ex.name : '');
-        if (hist.maxValScore <= 0) return false;
-        return (toFiniteNumber(set.weight, 0) * toFiniteNumber(set.reps, 0)) > hist.maxValScore;
+        if (hist.maxVal1Rm <= 0 && hist.maxValScore <= 0) return false;
+        const w = toFiniteNumber(set.weight, 0);
+        const r = toFiniteNumber(set.reps, 0);
+        return (calcEpley1Rm(w, r) > hist.maxVal1Rm) || ((w * r) > hist.maxValScore);
+      }
+
+      function getSuggestedWorkoutForToday(uid) {
+        const targetUid = uid || getEffectiveUserId();
+        const log = getUserLog(targetUid);
+        if (log && log.activeWorkoutId && log.activeWorkoutId !== 'CARDIO' && log.activeWorkoutId !== 'CUSTOM' && state.workouts[log.activeWorkoutId] && !isWorkoutLockedToday(log, log.activeWorkoutId)) {
+          const curStats = computeUserStats(targetUid, log.activeWorkoutId);
+          if (curStats && curStats.doneSets > 0) {
+            return { workoutId: log.activeWorkoutId, lastWorkoutId: '', inProgress: true };
+          }
+        }
+        const indexedStrength = state.historyEntries
+          .map((h, idx) => ({ h, idx }))
+          .filter(({ h }) => h && h.userId === targetUid && h.workoutId !== 'CARDIO' && Boolean(state.workouts[h.workoutId]))
+          .sort((a, b) => {
+            const cmp = String(b.h.date).localeCompare(String(a.h.date));
+            return cmp !== 0 ? cmp : (b.idx - a.idx);
+          });
+        if (indexedStrength.length > 0) {
+          const lastWid = indexedStrength[0].h.workoutId;
+          return {
+            workoutId: getNextWorkoutIdInSequence(lastWid),
+            lastWorkoutId: lastWid,
+            inProgress: false
+          };
+        }
+        return { workoutId: 'TR-06', lastWorkoutId: '', inProgress: false };
+      }
+
+      function getIsoOffsetDays(baseIso, offsetDays) {
+        const parts = String(baseIso || getTodayIso()).split('-').map(Number);
+        const d = new Date(parts[0] || new Date().getFullYear(), (parts[1] || 1) - 1, parts[2] || 1);
+        d.setDate(d.getDate() + offsetDays);
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      }
+
+      function getWeeklyConsistencyData(uid) {
+        const targetUid = uid || getEffectiveUserId();
+        const todayIso = getTodayIso();
+        const now = new Date();
+        const dow = now.getDay(); // 0=Sun..6=Sat
+        const mondayOffset = dow === 0 ? -6 : (1 - dow);
+        const labels = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
+        const myHistory = state.historyEntries
+          .filter((h) => h && h.userId === targetUid)
+          .map((h) => normalizeSnapshotEntry(h));
+        const userLog = getUserLog(targetUid);
+        const liveStrengthDone = userLog && userLog.activeWorkoutId && userLog.activeWorkoutId !== 'CARDIO'
+          ? (computeUserStats(targetUid, userLog.activeWorkoutId).doneSets > 0)
+          : false;
+        const standaloneCardio = userLog ? normalizeCardioState(userLog.standaloneCardio) : { done: false, minutes: 0 };
+        const workoutCardio = userLog ? normalizeCardioState(userLog.workoutCardio) : { enabledInWorkout: false, done: false, minutes: 0 };
+
+        let activeDaysCount = 0;
+        const days = labels.map((lbl, i) => {
+          const iso = getIsoOffsetDays(todayIso, mondayOffset + i);
+          const dayEntries = myHistory.filter((h) => h.date === iso);
+          const hasStrengthSnap = dayEntries.some((h) => h.workoutId !== 'CARDIO');
+          const hasCardioSnap = dayEntries.some((h) => h.workoutId === 'CARDIO' || getSnapshotCardioMinutes(h) > 0);
+          const isToday = iso === todayIso;
+          const liveStrToday = isToday && liveStrengthDone;
+          const liveCardioToday = isToday && (standaloneCardio.done || (workoutCardio.enabledInWorkout && workoutCardio.done));
+
+          let kind = iso > todayIso ? 'future' : 'empty';
+          if (hasStrengthSnap || liveStrToday) kind = 'strength';
+          else if (hasCardioSnap || liveCardioToday) kind = 'cardio';
+          else if (isToday) kind = 'today';
+
+          if (kind === 'strength' || kind === 'cardio') activeDaysCount += 1;
+          return { lbl, iso, kind, isToday };
+        });
+
+        const curStartIso = getIsoOffsetDays(todayIso, -6);
+        const prevStartIso = getIsoOffsetDays(todayIso, -13);
+        const prevEndIso = getIsoOffsetDays(todayIso, -7);
+
+        const hasSavedStrengthToday = myHistory.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO');
+        const hasSavedSoloCardioToday = myHistory.some((h) => h.date === todayIso && h.workoutId === 'CARDIO');
+        const hasSavedWorkoutCardioToday = myHistory.some((h) => h.date === todayIso && h.workoutId !== 'CARDIO' && h.cardio && h.cardio.done);
+        const liveExtraVol = (!hasSavedStrengthToday && liveStrengthDone)
+          ? computeUserStats(targetUid, userLog.activeWorkoutId).totalVolume
+          : 0;
+        const liveExtraCardioMin = (!hasSavedSoloCardioToday && standaloneCardio.done ? standaloneCardio.minutes : 0)
+          + (!hasSavedWorkoutCardioToday && workoutCardio.enabledInWorkout && workoutCardio.done ? workoutCardio.minutes : 0);
+
+        const curEntries = myHistory.filter((h) => h.date >= curStartIso && h.date <= todayIso);
+        const prevEntries = myHistory.filter((h) => h.date >= prevStartIso && h.date <= prevEndIso);
+        const thisWeekVol = curEntries.reduce((a, h) => a + h.volumeKg, 0) + liveExtraVol;
+        const prevWeekVol = prevEntries.reduce((a, h) => a + h.volumeKg, 0);
+        const volDeltaPct = prevWeekVol > 0 ? Math.round(((thisWeekVol - prevWeekVol) / prevWeekVol) * 1000) / 10 : 0;
+        const thisWeekCardioMin = curEntries.reduce((a, h) => a + getSnapshotCardioMinutes(h), 0) + liveExtraCardioMin;
+
+        return { days, activeDaysCount, thisWeekVol, prevWeekVol, volDeltaPct, thisWeekCardioMin };
       }
 
       function getTechBarbellSvg(svgClass) {
@@ -3447,6 +3597,19 @@
         const liveExtraCardioMin = liveSoloCardioMin + liveWorkoutCardioMin;
         const liveExtraSessions = ((!hasSavedStrengthToday && (liveExtraSets > 0 || liveWorkoutCardioMin > 0)) ? 1 : 0) + (liveSoloCardioMin > 0 ? 1 : 0);
 
+        // Compute Smart Start suggestion & Weekly Consistency (zero fake data)
+        const suggested = getSuggestedWorkoutForToday(uid);
+        const sugMeta = getWorkoutMeta(suggested.workoutId);
+        const sugWorkout = state.workouts[suggested.workoutId];
+        const sugExCount = sugWorkout ? sugWorkout.exercises.length : 0;
+        const sugSetsCount = sugWorkout ? sugWorkout.exercises.reduce((a, e) => a + e.sets.length, 0) : 0;
+        const weekly = getWeeklyConsistencyData(uid);
+        const streakBadge = weekly.activeDaysCount >= 3 ? 'Ritmo Ideal' : (weekly.activeDaysCount >= 1 ? 'Em Ritmo' : 'Pronto p/ Iniciar');
+        const evoDeltaLabel = weekly.prevWeekVol > 0
+          ? `${weekly.volDeltaPct >= 0 ? '+' : ''}${String(weekly.volDeltaPct.toFixed(1)).replace('.', ',')}% volume`
+          : (weekly.thisWeekVol > 0 ? '1ª semana ativa' : 'Aguardando 1º treino');
+        const evoDeltaClass = weekly.prevWeekVol > 0 && weekly.volDeltaPct < 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]';
+
         let metricsHtml = '';
         if (state.homeTimeFilter === 'day') {
           if (isCardioLoaded && dayStats) {
@@ -3475,6 +3638,16 @@
               </div>
               ${hasSavedCardioToday ? '<p class="text-xs font-semibold text-[var(--success)]">✓ Cardio de hoje já registrado no Histórico.</p>' : ''}
             `;
+          } else if (!hasLoaded) {
+            metricsHtml = `
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-[var(--foreground)]">Pronto para começar hoje</span>
+                <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)]">${escapeHtml(sugMeta.id)}</span>
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                Toque em <strong>Começar ${escapeHtml(sugMeta.id)} Agora</strong> acima ou escolha outro treino no menu para abrir a ficha ao vivo com séries, metas de repetições e descanso automático.
+              </p>
+            `;
           } else {
             const pct = dayStats ? dayStats.pct : 0;
             const vol = dayStats ? dayStats.totalVolume : 0;
@@ -3500,9 +3673,7 @@
                   : rs.status === 'below'
                     ? `${rs.setsBelow} série(s) abaixo da faixa • ${rs.adherencePct}% da meta executada`
                     : `Todas as ${rs.doneCount} série(s) dentro da faixa • ${rs.adherencePct}% da meta`)
-              : (hasLoaded
-                  ? `Conclua séries em Treinar para comparar reps reais vs. meta (${rs.plannedMinReps}–${rs.plannedMaxReps} reps).`
-                  : 'Selecione um treino acima para carregar a meta de repetições.');
+              : `Conclua séries em Treinar para comparar reps reais vs. meta (${rs.plannedMinReps}–${rs.plannedMaxReps} reps).`;
 
             const dayCardioNote = userCardio.enabledInWorkout ? `
               <div class="px-3 py-2 rounded-xl ${userCardio.done ? 'soft-success-bg border soft-success-border' : 'bg-[var(--content)] border border-[var(--border)]'} flex items-center justify-between gap-2">
@@ -3515,11 +3686,11 @@
 
             metricsHtml = `
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-[var(--muted-foreground)]">${hasLoaded ? `${dayStats.workoutMeta.id} • ${dayStats.workoutMeta.name}` : 'Treino do Dia (aguardando seleção)'}</span>
+                <span class="text-xs font-bold text-[var(--muted-foreground)]">${dayStats.workoutMeta.id} • ${dayStats.workoutMeta.name}</span>
                 <span class="text-sm font-bold tabular-nums text-[var(--primary)]">${pct}%</span>
               </div>
               <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden">
-                <div class="h-full rounded-full ${pct === 100 && hasLoaded ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
+                <div class="h-full rounded-full ${pct === 100 ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'} transition-all duration-300" style="width: ${pct}%"></div>
               </div>
               <div class="grid grid-cols-3 gap-2">
                 <div class="rounded-xl bg-[var(--content)] p-2.5">
@@ -3561,7 +3732,7 @@
                   <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
                     <p class="text-xs text-[var(--muted-foreground)]">Planejado</p>
                     <p class="text-sm font-bold tabular-nums">${rs.plannedTargetReps}</p>
-                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${hasLoaded ? `${rs.plannedMinReps}–${rs.plannedMaxReps}` : '0–0'}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] tabular-nums">${rs.plannedMinReps}–${rs.plannedMaxReps}</p>
                   </div>
                   <div class="rounded-lg bg-[var(--card)] p-2 border border-[var(--card-border)]">
                     <p class="text-xs text-[var(--muted-foreground)]">Meta Feita</p>
@@ -3793,13 +3964,74 @@
             `;
           }
         } else {
-          officialOrderSection = `
-            <section class="bg-[var(--card)] border border-dashed border-[var(--border)] rounded-2xl p-5 text-center space-y-1.5">
-              <p class="text-sm font-bold text-[var(--foreground)]">Ordem Oficial aguardando seleção</p>
-              <p class="text-xs text-[var(--muted-foreground)]">Escolha <strong>Full Body 1</strong>, <strong>Full Body 2</strong>, <strong>Full Body 3</strong>, <strong>Full Body 4</strong>, <strong>Treino Livre</strong> ou <strong>Cardio</strong> no seletor acima.</p>
-            </section>
-          `;
+          officialOrderSection = '';
         }
+
+        const weeklyStreakCardHtml = `
+          <section id="home-weekly-streak" class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 space-y-2.5 animate-pop">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-[var(--foreground)]">Sequência Semanal • ${weekly.activeDaysCount} ${weekly.activeDaysCount === 1 ? 'dia ativo' : 'dias ativos'}</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded-md ${weekly.activeDaysCount >= 1 ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${streakBadge}</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1.5 text-center">
+              ${weekly.days.map((d) => {
+                const bg = d.kind === 'strength'
+                  ? 'background-color:var(--primary); color:var(--primary-foreground);'
+                  : d.kind === 'cardio'
+                    ? 'background-color:var(--success); color:#0b110d;'
+                    : d.kind === 'today'
+                      ? 'background-color:color-mix(in srgb, var(--primary) 18%, transparent); border:2px solid var(--primary); color:var(--foreground);'
+                      : 'background-color:var(--content); border:1px solid var(--border); color:var(--muted-foreground);';
+                return `<div class="h-10 rounded-xl flex items-center justify-center text-xs font-bold" style="${bg}">${d.lbl}</div>`;
+              }).join('')}
+            </div>
+          </section>
+        `;
+
+        const smartHeroCardHtml = `
+          <section id="home-smart-hero" class="rounded-3xl hero-glow-card border soft-primary-border p-4 space-y-3.5 animate-pop">
+            <div class="flex items-start justify-between gap-2">
+              <div class="space-y-1 min-w-0">
+                <p class="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">${suggested.inProgress ? 'Em Andamento Hoje' : 'Sugerido para Hoje'}</p>
+                <h2 class="text-xl font-black text-[var(--foreground)] leading-tight">${escapeHtml(sugMeta.id)} • ${escapeHtml(sugMeta.name)}</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">${sugExCount} exercícios • ${sugSetsCount} séries${suggested.lastWorkoutId ? ` • Último salvo: ${escapeHtml(suggested.lastWorkoutId)}` : ' • Sequência oficial Automate'}</p>
+              </div>
+              <span class="text-xs font-bold px-2.5 py-1 rounded-xl bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] tabular-nums shrink-0">${sugSetsCount} séries</span>
+            </div>
+
+            <button id="btn-home-start-suggested" type="button" class="w-full h-12 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer active:scale-[0.98] transition-transform">
+              &#9654; ${suggested.inProgress ? 'Continuar' : 'Começar'} ${escapeHtml(sugMeta.id)} Agora
+            </button>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-home-pick-other" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer active:scale-[0.98] transition-transform">
+                Escolher Outro Treino
+              </button>
+              <button id="btn-home-quick-cardio" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer active:scale-[0.98] transition-transform">
+                Dia Só de Cardio
+              </button>
+            </div>
+          </section>
+        `;
+
+        const weeklyEvolutionCardHtml = `
+          <section id="home-weekly-evolution" class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-bold text-[var(--foreground)]">Evolução vs. Semana Passada</span>
+              <span class="font-bold ${evoDeltaClass} tabular-nums">${evoDeltaLabel}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] p-2.5">
+                <p class="text-xs text-[var(--muted-foreground)]">Carga Acumulada (7d)</p>
+                <p class="text-base font-black tabular-nums text-[var(--foreground)]">${formatNumber(weekly.thisWeekVol)} kg</p>
+              </div>
+              <div class="rounded-xl bg-[var(--content)] border border-[var(--border)] p-2.5">
+                <p class="text-xs text-[var(--muted-foreground)]">Cardio Semanal</p>
+                <p class="text-base font-black tabular-nums text-[var(--foreground)]">${weekly.thisWeekCardioMin} min</p>
+              </div>
+            </div>
+          </section>
+        `;
 
         return `
           <!-- Dashboard ao Vivo Header with Temporal Filter Dropdown -->
@@ -3812,7 +4044,7 @@
 
               <div class="flex items-center gap-1.5">
                 <label for="home-time-filter" class="text-xs font-semibold text-[var(--muted-foreground)]">Período:</label>
-                <select id="home-time-filter" class="h-9 px-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+                <select id="home-time-filter" class="h-11 px-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
                   <option value="day" ${state.homeTimeFilter === 'day' ? 'selected' : ''}>Treino do Dia</option>
                   <option value="week" ${state.homeTimeFilter === 'week' ? 'selected' : ''}>Semana</option>
                   <option value="month" ${state.homeTimeFilter === 'month' ? 'selected' : ''}>Mês</option>
@@ -3861,7 +4093,7 @@
                     <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(cu.email)}</p>
                   </div>
                 </div>
-                <button id="btn-home-open-account" type="button" class="h-9 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] shrink-0 cursor-pointer">
+                <button id="btn-home-open-account" type="button" class="h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] shrink-0 cursor-pointer">
                   Conta
                 </button>
               </section>
@@ -3885,15 +4117,20 @@
                 </div>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <button id="btn-home-install-pwa" type="button" class="h-9 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+                <button id="btn-home-install-pwa" type="button" class="h-11 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
                   ${state.pwa.canPromptInstall ? 'Instalar' : 'Como Instalar'}
                 </button>
-                <button id="btn-home-dismiss-pwa" type="button" class="w-8 h-9 rounded-xl bg-[var(--content)] text-[var(--muted-foreground)] text-xs font-bold flex items-center justify-center cursor-pointer" aria-label="Dispensar aviso de instalação" title="Dispensar">✕</button>
+                <button id="btn-home-dismiss-pwa" type="button" class="w-11 h-11 rounded-xl bg-[var(--content)] text-[var(--muted-foreground)] text-xs font-bold flex items-center justify-center cursor-pointer" aria-label="Dispensar aviso de instalação" title="Dispensar">✕</button>
               </div>
             </section>
           ` : ''}
 
-          <!-- Workout On-Demand Selector Card (Right at Start) -->
+          <!-- v1.8.0 UX: Weekly Streak, Smart Sequence Hero & Weekly Evolution -->
+          ${weeklyStreakCardHtml}
+          ${smartHeroCardHtml}
+          ${weeklyEvolutionCardHtml}
+
+          <!-- Workout On-Demand Selector Card -->
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
             <div class="space-y-1.5">
               <label for="home-workout-selector" class="block text-xs font-bold text-[var(--foreground)]">Qual treino deseja realizar?</label>
@@ -3966,20 +4203,27 @@
         `).join('');
 
         const workoutSwitcherSection = `
-          <section class="space-y-2">
-            <div class="grid grid-cols-3 gap-1.5 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-1">
+          <div id="treinar-switcher-drawer" class="${state.treinarSwitcherOpen ? 'pt-2.5 border-t border-[var(--card-border)] space-y-2 animate-pop' : 'hidden'}">
+            <div class="grid grid-cols-3 gap-1.5 bg-[var(--content)] border border-[var(--border)] rounded-2xl p-1">
               ${blockButtons}
             </div>
             <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
               ${workoutChips}
-              <button data-select-workout="CUSTOM" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
-                log.activeWorkoutId === 'CUSTOM' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--border)] text-[var(--primary)]'
+              <button data-select-workout="CUSTOM" type="button" class="shrink-0 h-11 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                log.activeWorkoutId === 'CUSTOM' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] border-[var(--border)] text-[var(--primary)]'
               }">Treino Livre</button>
-              <button data-select-workout="CARDIO" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
-                log.activeWorkoutId === 'CARDIO' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--border)] text-[var(--foreground)]'
+              <button data-select-workout="CARDIO" type="button" class="shrink-0 h-11 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                log.activeWorkoutId === 'CARDIO' ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] border-[var(--border)] text-[var(--foreground)]'
               }">Cardio</button>
             </div>
-          </section>
+            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)]">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-[var(--foreground)]">Timer Automático (Todas as Séries)</p>
+                <p class="text-xs text-[var(--muted-foreground)] tabular-nums truncate">AQ ${formatTime(state.restConfig.aqSec)} • REC ${formatTime(state.restConfig.recSec)} • VÁL ${formatTime(state.restConfig.valCompoundSec)}/${formatTime(state.restConfig.valIsolatorSec)}</p>
+              </div>
+              <button id="btn-open-rest-config" type="button" class="shrink-0 h-11 px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Configurar</button>
+            </div>
+          </div>
         `;
 
         const isLocked = isWorkoutLockedToday(log, workoutMeta.id);
@@ -4002,28 +4246,37 @@
           return `
             <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-3 space-y-2.5">
               <div class="flex items-center justify-between gap-2">
-                <div>
-                  <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)]">CARDIO • Dia Só de Cardio</span>
-                  <p class="text-xs text-[var(--muted-foreground)] mt-1">${escapeHtml(cLabel)} • ${cObj.minutes} min • ${cObj.done ? '✓ Concluído' : 'Em andamento'}</p>
-                </div>
-                <span class="text-sm font-bold tabular-nums ${cObj.done ? 'text-[var(--success)]' : 'text-[var(--primary)]'}">${cObj.done ? '100%' : '0%'}</span>
+                <button id="btn-toggle-switcher" type="button" class="h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center gap-2 cursor-pointer min-w-0">
+                  <span class="px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">CARDIO</span>
+                  <span class="truncate">Dia Só de Cardio</span>
+                  <span class="text-[var(--muted-foreground)] shrink-0">${state.treinarSwitcherOpen ? '&#9652;' : '&#9662;'}</span>
+                </button>
+                <span class="text-sm font-bold tabular-nums ${cObj.done ? 'text-[var(--success)]' : 'text-[var(--primary)]'} shrink-0">${cObj.done ? '100%' : '0%'}</span>
               </div>
+              <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(cLabel)} • ${cObj.minutes} min • ${cObj.done ? '✓ Concluído' : 'Em andamento'}</p>
+              ${workoutSwitcherSection}
               ${masterUserSwitcher}
             </section>
             ${lockedBannerHtml}
-            ${workoutSwitcherSection}
             ${renderCardioPanelHtml(log, true, isLocked)}
           `;
         }
 
         if (!userWorkoutData || userWorkoutData.exercises.length === 0) {
           return `
-            ${workoutSwitcherSection}
+            <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-3 space-y-2.5">
+              <button id="btn-toggle-switcher" type="button" class="h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center gap-2 cursor-pointer">
+                <span class="px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">LIVRE</span>
+                <span>Treino Livre</span>
+                <span class="text-[var(--muted-foreground)] shrink-0">${state.treinarSwitcherOpen ? '&#9652;' : '&#9662;'}</span>
+              </button>
+              ${workoutSwitcherSection}
+            </section>
             <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-5 text-center space-y-3 shadow-sm">
               <h2 class="text-base font-bold text-[var(--foreground)]">Treino Livre Vazio</h2>
               <p class="text-xs text-[var(--muted-foreground)]">Escolha exercícios da base oficial para montar seu Treino Livre ou registre apenas o Cardio.</p>
               <button id="btn-treinar-edit-custom" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">+ Montar Treino Livre</button>
-              <button data-select-workout="TR-06" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
+              <button data-select-workout="TR-06" type="button" class="w-full h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
             </section>
             ${renderCardioPanelHtml(log, false, isLocked)}
           `;
@@ -4036,6 +4289,21 @@
         const restInfo = getPrescribedRestInfo(ex);
         const exRest = getExerciseRestSummary(ex);
         const exIsAbandoned = Boolean(ex.abandoned && ex.sets.every((s) => !s.done));
+        const doneSetsInExCount = ex.sets.filter((s) => s.done).length;
+        const valRange = parseRepRange(ex.valReps, 'VAL');
+
+        let overloadTitle = 'Sugestão de Evolução';
+        let overloadDesc = `1º registro neste exercício. Ajuste a carga e use o botão ao lado para igualar nas séries pendentes.`;
+        if (exHist.lastBestValSet && toFiniteNumber(exHist.lastBestValSet.weight, 0) > 0) {
+          const lw = toFiniteNumber(exHist.lastBestValSet.weight, 0);
+          const lr = toFiniteNumber(exHist.lastBestValSet.reps, 0);
+          if (lr >= valRange.max) {
+            const nextKg = Math.round((lw + state.weightStep) * 10) / 10;
+            overloadDesc = `Última: <strong class="tabular-nums">${lw} kg × ${lr}</strong> (teto!). Tente <strong class="tabular-nums text-[var(--primary)]">${nextKg} kg</strong> hoje.`;
+          } else {
+            overloadDesc = `Última: <strong class="tabular-nums">${lw} kg × ${lr} reps</strong> • Busque +1 rep na faixa (${escapeHtml(ex.valReps)}).`;
+          }
+        }
 
         const exChips = userWorkoutData.exercises.map((item, idx) => {
           const isSel = idx === exIdx;
@@ -4043,7 +4311,7 @@
           const complete = doneC === item.sets.length && item.sets.length > 0;
           const itemAband = Boolean(item.abandoned && doneC === 0);
           return `
-            <button data-select-ex="${idx}" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
+            <button data-select-ex="${idx}" type="button" class="shrink-0 h-11 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
               isSel
                 ? 'soft-primary-bg text-[var(--primary)] border soft-primary-border'
                 : complete
@@ -4065,21 +4333,11 @@
           }">±${step}kg</button>
         `).join('');
 
-        const globalRestBanner = `
-          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)]">
-            <div class="min-w-0">
-              <p class="text-xs font-bold text-[var(--foreground)]">Timer Automático (Todas as Séries)</p>
-              <p class="text-xs text-[var(--muted-foreground)] tabular-nums truncate">AQ ${formatTime(state.restConfig.aqSec)} • REC ${formatTime(state.restConfig.recSec)} • VÁL ${formatTime(state.restConfig.valCompoundSec)}/${formatTime(state.restConfig.valIsolatorSec)}</p>
-            </div>
-            <button id="btn-open-rest-config" type="button" class="shrink-0 h-11 px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Configurar</button>
-          </div>
-        `;
-
         const exRestInlineEditor = state.showExRestQuickEdit ? `
           <div class="p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2 animate-pop">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-bold text-[var(--foreground)]">Ajuste rápido neste exercício:</span>
-              ${exRest.isCustom && !isLocked ? '<button id="btn-reset-ex-rest" type="button" class="text-xs font-bold text-[var(--primary)] cursor-pointer">Resetar</button>' : ''}
+              ${exRest.isCustom && !isLocked ? '<button id="btn-reset-ex-rest" type="button" class="min-h-[36px] px-2 text-xs font-bold text-[var(--primary)] cursor-pointer">Resetar</button>' : ''}
             </div>
             <div class="grid grid-cols-3 gap-1.5">
               ${[
@@ -4091,8 +4349,8 @@
                   <span class="block text-xs text-[var(--muted-foreground)]">${item.label}</span>
                   <span class="block text-xs font-bold tabular-nums">${formatTime(item.sec)}</span>
                   <div class="grid grid-cols-2 gap-1">
-                    <button data-ex-rest-delta="${item.phase}:-15" type="button" ${isLocked ? 'disabled' : ''} class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">-15</button>
-                    <button data-ex-rest-delta="${item.phase}:15" type="button" ${isLocked ? 'disabled' : ''} class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">+15</button>
+                    <button data-ex-rest-delta="${item.phase}:-15" type="button" ${isLocked ? 'disabled' : ''} class="h-10 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">-15</button>
+                    <button data-ex-rest-delta="${item.phase}:15" type="button" ${isLocked ? 'disabled' : ''} class="h-10 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">+15</button>
                   </div>
                 </div>
               `).join('')}
@@ -4100,22 +4358,151 @@
           </div>
         ` : '';
 
-        const setsHtml = ex.sets.map((set, sIdx) => {
+        const progressionCardHtml = `
+          <div id="treinar-progression-card" class="rounded-2xl hero-glow-card border soft-primary-border p-3 flex items-center justify-between gap-2.5 animate-pop">
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-xs font-bold text-[var(--primary)]">${overloadTitle}</p>
+              <p class="text-xs text-[var(--foreground)] leading-snug">${overloadDesc}</p>
+            </div>
+            <button id="btn-autofill-all" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer shrink-0 active:scale-95 transition-transform disabled:opacity-50">
+              ${exHist.lastSets.length > 0 ? '⚡ Repetir Tudo' : '⚡ Igualar Carga'}
+            </button>
+          </div>
+        `;
+
+        const doneSetsHeaderHtml = doneSetsInExCount > 0 ? `
+          <div class="flex items-center justify-between px-1">
+            <span class="text-xs font-bold text-[var(--muted-foreground)]">Séries concluídas (${doneSetsInExCount})</span>
+            <button id="btn-toggle-done-sets" type="button" class="min-h-[44px] px-2 text-xs font-bold text-[var(--primary)] cursor-pointer">
+              ${state.showAllDoneSets ? 'Compactar feitas' : 'Expandir feitas'}
+            </button>
+          </div>
+        ` : '';
+
+        const buildCopyPrevBtn = (sIdx) => {
+          const prevHistSet = exHist.lastSets[sIdx];
+          if (prevHistSet && toFiniteNumber(prevHistSet.weight, 0) > 0) {
+            return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
+          }
+          if (sIdx > 0 && toFiniteNumber(ex.sets[sIdx - 1].weight, 0) > 0) {
+            return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Repetir #${sIdx} ↺</button>`;
+          }
+          return '';
+        };
+
+        const renderDoneCompactBar = (set, sIdx) => {
+          const pInfo = PHASE_META[set.phase] || PHASE_META.VAL;
+          const hitPR = isSetPR(ex, set);
+          const setRepEval = evaluateSetReps(set);
+          const setRepBadge = getRepAchievementMeta(setRepEval.status);
+          return `
+            <div class="rounded-xl soft-success-bg border soft-success-border px-3 py-1.5 min-h-[44px] flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span class="text-xs font-bold text-[var(--foreground)] tabular-nums">#${sIdx + 1} ${pInfo.label} • ${set.weight} kg × ${set.reps}</span>
+                ${hitPR ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded pr-accent-badge">PR!</span>' : ''}
+                ${set.technique !== 'none' ? `<span class="text-xs text-[var(--muted-foreground)]">${TECH_META[set.technique].label}</span>` : ''}
+                <span class="text-xs font-bold px-1.5 py-0.5 rounded ${setRepBadge.badgeClass}">${setRepBadge.short}</span>
+              </div>
+              <button data-toggle-set="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} aria-label="Reabrir série" class="min-h-[44px] px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--success)] shrink-0 cursor-pointer disabled:opacity-55">
+                Feito ✓
+              </button>
+            </div>
+          `;
+        };
+
+        const renderFocusSetCard = (set, sIdx) => {
           const pInfo = PHASE_META[set.phase] || PHASE_META.VAL;
           const isLast = sIdx === ex.sets.length - 1;
-          const isNextFocus = sIdx === firstPendingIdx;
+          const isExtraSet = sIdx >= ex.canonicalCount;
+          const cur1Rm = calcEpley1Rm(set.weight, set.reps);
+          const beatingPrNow = set.phase === 'VAL' && exHist.maxVal1Rm > 0 && cur1Rm > exHist.maxVal1Rm;
+          const plates = computePlateBreakdown(set.weight);
+          const remainingAfter = ex.sets.filter((st, idx) => !st.done && idx !== sIdx).length;
+          return `
+            <div class="rounded-3xl bg-[var(--card)] border-2 soft-primary-border p-3.5 space-y-3 shadow-sm animate-pop">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-black px-2 py-0.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)]">SÉRIE #${sIdx + 1} ATUAL</span>
+                  <span class="px-2 py-0.5 rounded-md text-xs font-bold ${pInfo.badgeClass}">${pInfo.label} (${set.repRange})</span>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${beatingPrNow
+                    ? `<span class="text-xs font-black px-2 py-0.5 rounded-lg soft-success-bg border soft-success-border text-[var(--success)] tabular-nums">PR Alvo (${cur1Rm} kg 1RM)</span>`
+                    : (set.phase === 'VAL' && exHist.maxVal1Rm > 0
+                        ? `<span class="text-xs font-semibold text-[var(--muted-foreground)] tabular-nums">1RM Meta: ${exHist.maxVal1Rm} kg</span>`
+                        : '')}
+                  ${buildCopyPrevBtn(sIdx)}
+                  ${isExtraSet && !isLocked ? `<button data-del-set="${sIdx}" type="button" class="w-11 h-11 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div class="space-y-1">
+                  <span class="block text-xs font-semibold text-[var(--muted-foreground)]">Carga (kg)</span>
+                  <div class="h-12 rounded-2xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between px-1">
+                    <button data-adj-weight="${sIdx}:-1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Diminuir carga" class="w-11 h-11 rounded-xl bg-[var(--card)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">−</button>
+                    <button data-open-keypad="weight:${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 text-base font-black tabular-nums text-center cursor-pointer disabled:opacity-60">${set.weight}</button>
+                    <button data-adj-weight="${sIdx}:1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Aumentar carga" class="w-11 h-11 rounded-xl bg-[var(--card)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">+</button>
+                  </div>
+                </div>
+
+                <div class="space-y-1">
+                  <span class="block text-xs font-semibold text-[var(--muted-foreground)]">Repetições (${set.repRange})</span>
+                  <div class="h-12 rounded-2xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between px-1">
+                    <button data-adj-reps="${sIdx}:-1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Diminuir repetições" class="w-11 h-11 rounded-xl bg-[var(--card)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">−</button>
+                    <button data-open-keypad="reps:${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 text-base font-black tabular-nums text-center cursor-pointer disabled:opacity-60">${set.reps}</button>
+                    <button data-adj-reps="${sIdx}:1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Aumentar repetições" class="w-11 h-11 rounded-xl bg-[var(--card)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">+</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <label class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0" for="tech-${sIdx}">Técnica:</label>
+                <select id="tech-${sIdx}" data-set-tech="${sIdx}" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer disabled:opacity-60">
+                  <option value="none" ${set.technique === 'none' ? 'selected' : ''}>Nenhuma</option>
+                  <option value="back_off" ${set.technique === 'back_off' ? 'selected' : ''}>Back off set${isLast && ex.lastTech === 'back_off' ? ' (Última)' : ''}</option>
+                  <option value="rest_pause" ${set.technique === 'rest_pause' ? 'selected' : ''}>Rest pause${isLast && ex.lastTech === 'rest_pause' ? ' (Última)' : ''}</option>
+                  <option value="drop_set" ${set.technique === 'drop_set' ? 'selected' : ''}>Drop set${isLast && ex.lastTech === 'drop_set' ? ' (Última)' : ''}</option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-[1fr_auto] gap-2 items-center">
+                <button id="btn-toggle-plates" type="button" class="h-12 px-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center justify-between gap-1.5 cursor-pointer">
+                  <span class="truncate">${state.showPlateHelper ? 'Ocultar Anilhas' : 'Anilhas / Barra 20kg'}</span>
+                  <span class="text-[var(--primary)] shrink-0">${state.showPlateHelper ? '&#9652;' : '&#9662;'}</span>
+                </button>
+                <button data-toggle-set="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} aria-label="Concluir série atual" class="h-12 px-5 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-black flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-transform disabled:opacity-55">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                  <span>Concluir</span>
+                </button>
+              </div>
+
+              ${state.showPlateHelper ? `
+                <div id="plate-helper-panel" class="p-3 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-1.5 animate-pop">
+                  <p class="text-xs font-semibold text-[var(--muted-foreground)] tabular-nums">Para ${set.weight} kg totais (barra olímpica 20 kg):</p>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    ${plates.map((pl) => `<span class="text-xs font-bold px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] tabular-nums">${pl}</span>`).join('')}
+                    <span class="text-xs text-[var(--muted-foreground)]">por lado</span>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${remainingAfter > 0 ? `<p class="text-xs text-[var(--muted-foreground)] tabular-nums">Resta${remainingAfter === 1 ? '' : 'm'} ${remainingAfter} série${remainingAfter === 1 ? '' : 's'} após esta.</p>` : ''}
+            </div>
+          `;
+        };
+
+        const renderStandardSetCard = (set, sIdx) => {
+          const pInfo = PHASE_META[set.phase] || PHASE_META.VAL;
+          const isLast = sIdx === ex.sets.length - 1;
           const hitPR = isSetPR(ex, set);
           const isExtraSet = sIdx >= ex.canonicalCount;
           const setRepEval = evaluateSetReps(set);
           const setRepBadge = getRepAchievementMeta(setRepEval.status);
 
           return `
-            <div class="rounded-2xl p-3 border transition-colors ${
-              set.done
-                ? 'soft-success-bg soft-success-border'
-                : isNextFocus
-                  ? 'bg-[var(--card)] border-2 soft-primary-border shadow-sm'
-                  : 'bg-[var(--content)] border-[var(--card-border)]'
+            <div class="rounded-2xl p-2.5 border transition-colors ${
+              set.done ? 'soft-success-bg soft-success-border' : 'bg-[var(--content)] border-[var(--card-border)]'
             }">
               <div class="grid grid-cols-[1fr_52px] gap-2.5 items-center">
                 <div class="space-y-2 min-w-0">
@@ -4123,22 +4510,12 @@
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-xs font-bold text-[var(--muted-foreground)] tabular-nums">#${sIdx + 1}</span>
                       <span class="px-2 py-0.5 rounded-md text-xs font-bold ${pInfo.badgeClass}">${pInfo.label} (${set.repRange})</span>
-                      ${isNextFocus ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Atual</span>' : ''}
                       ${hitPR ? '<span class="text-xs font-bold px-1.5 py-0.5 rounded pr-accent-badge">PR!</span>' : ''}
                       ${set.done ? `<span class="text-xs font-bold px-1.5 py-0.5 rounded ${setRepBadge.badgeClass}">${setRepBadge.short}</span>` : ''}
                     </div>
                     <div class="flex items-center gap-1.5">
-                      ${(() => {
-                        const prevHistSet = exHist.lastSets[sIdx];
-                        if (prevHistSet && toFiniteNumber(prevHistSet.weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
-                        }
-                        if (sIdx > 0 && toFiniteNumber(ex.sets[sIdx - 1].weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Repetir #${sIdx} ↺</button>`;
-                        }
-                        return '';
-                      })()}
-                      ${isExtraSet && !isLocked ? `<button data-del-set="${sIdx}" type="button" class="w-9 h-9 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
+                      ${buildCopyPrevBtn(sIdx)}
+                      ${isExtraSet && !isLocked ? `<button data-del-set="${sIdx}" type="button" class="w-11 h-11 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
                     </div>
                   </div>
 
@@ -4178,13 +4555,13 @@
                   type="button"
                   ${isLocked ? 'disabled' : ''}
                   aria-label="${set.done ? 'Desmarcar série' : 'Concluir série'}"
-                  class="w-12 min-h-[88px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer disabled:opacity-55 ${
+                  class="w-12 min-h-[84px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer disabled:opacity-55 ${
                     set.done
                       ? 'soft-primary-bg text-[var(--primary)] border-2 border-[var(--primary)]'
                       : 'bg-[var(--card)] border-2 border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)]'
                   }"
                 >
-                  <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
                   <span>${set.done ? 'Feito' : 'OK'}</span>
@@ -4192,7 +4569,24 @@
               </div>
             </div>
           `;
-        }).join('');
+        };
+
+        const doneSetsHtml = ex.sets
+          .map((set, sIdx) => ({ set, sIdx }))
+          .filter(({ set }) => set.done)
+          .map(({ set, sIdx }) => state.showAllDoneSets ? renderStandardSetCard(set, sIdx) : renderDoneCompactBar(set, sIdx))
+          .join('');
+
+        const pendingSetsHtml = ex.sets
+          .map((set, sIdx) => ({ set, sIdx }))
+          .filter(({ set }) => !set.done)
+          .map(({ set, sIdx }) => (sIdx === firstPendingIdx ? renderFocusSetCard(set, sIdx) : renderStandardSetCard(set, sIdx)))
+          .join('');
+
+        const setsHtml = `
+          ${doneSetsInExCount > 0 ? `<div class="space-y-1.5">${doneSetsHeaderHtml}${doneSetsHtml}</div>` : ''}
+          ${pendingSetsHtml ? `<div class="space-y-2.5">${pendingSetsHtml}</div>` : ''}
+        `;
 
         const restDockSection = state.restTimer.active ? `
           <div class="space-y-2 pb-2 border-b border-[var(--card-border)]">
@@ -4220,44 +4614,49 @@
           <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] flex-wrap">
             <span class="text-xs text-[var(--muted-foreground)]">Descanso: <strong>${restInfo.label}</strong></span>
             <div class="flex items-center gap-1 flex-wrap">
-              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">AQ ${formatTime(exRest.aqSec)}</button>
-              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-chart2-bg text-[var(--chart-2)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">REC ${formatTime(exRest.recSec)}</button>
-              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">VÁL ${formatTime(exRest.valSec)}</button>
-              <button data-start-rest="20:Rest pause:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-warning-bg text-[var(--warning)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">20s RP</button>
+              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">AQ ${formatTime(exRest.aqSec)}</button>
+              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl soft-chart2-bg text-[var(--chart-2)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">REC ${formatTime(exRest.recSec)}</button>
+              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">VÁL ${formatTime(exRest.valSec)}</button>
+              <button data-start-rest="20:Rest pause:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl soft-warning-bg text-[var(--warning)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">20s RP</button>
             </div>
           </div>
         `;
 
         return `
+          <!-- v1.8.0 Focus Mode Compact Header + Collapsible Switcher Drawer -->
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-3 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <button id="btn-toggle-clock" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums flex items-center gap-1.5 cursor-pointer disabled:opacity-60">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <button id="btn-toggle-switcher" type="button" class="h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center gap-2 cursor-pointer min-w-0">
+                <span class="px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">${escapeHtml(workoutMeta.id)}</span>
+                <span class="truncate">${escapeHtml(workoutMeta.name.replace('Treino ', ''))}</span>
+                <span class="text-[var(--muted-foreground)] shrink-0">${state.treinarSwitcherOpen ? '&#9652;' : '&#9662;'}</span>
+              </button>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btn-toggle-clock" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums flex items-center gap-1 cursor-pointer disabled:opacity-60">
                   <span>${isLocked ? '🔒' : (log.clockRunning ? '⏸' : '▶')}</span>
                   <span id="session-clock">${formatTime(log.clockSeconds)}</span>
                 </button>
-                <div>
-                  <p class="text-xs text-[var(--muted-foreground)]">${stats.doneSets}/${stats.totalSets} séries</p>
-                  <p class="text-xs font-bold tabular-nums">${formatNumber(stats.totalVolume)} kg</p>
-                </div>
+                ${workoutMeta.id !== 'CUSTOM' ? `
+                  <button id="btn-open-version-editor" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
+                    v${workoutMeta.version}
+                  </button>
+                ` : `
+                  <button id="btn-treinar-edit-custom" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
+                    Montar
+                  </button>
+                `}
               </div>
-
-              ${workoutMeta.id !== 'CUSTOM' ? `
-                <button id="btn-open-version-editor" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
-                  Editar / v${workoutMeta.version}
-                </button>
-              ` : `
-                <button id="btn-treinar-edit-custom" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
-                  Montar Personalizado
-                </button>
-              `}
             </div>
+            <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)] tabular-nums px-0.5">
+              <span>${stats.doneSets}/${stats.totalSets} séries concluídas</span>
+              <span class="font-bold text-[var(--foreground)]">${formatNumber(stats.totalVolume)} kg</span>
+            </div>
+            ${workoutSwitcherSection}
             ${masterUserSwitcher}
           </section>
 
           ${lockedBannerHtml}
-          ${workoutSwitcherSection}
-          ${globalRestBanner}
 
           <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">${exChips}</div>
 
@@ -4271,19 +4670,21 @@
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
                   <h2 class="text-base font-bold text-[var(--foreground)] leading-snug">${escapeHtml(ex.name)}</h2>
-                  <button id="btn-open-ex-video" type="button" class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] shrink-0 cursor-pointer" aria-label="Vídeo de referência: ${escapeHtml(ex.name)}">▶ Vídeo</button>
+                  <button id="btn-open-ex-video" type="button" class="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] shrink-0 cursor-pointer" aria-label="Vídeo de referência: ${escapeHtml(ex.name)}">▶ Vídeo</button>
                 </div>
                 <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
                   ${ex.aq} aq (10-15) | ${ex.rec} rec (4-6) | ${ex.val} vál (${ex.valReps}) = <strong>${ex.sets.length} séries</strong>
                 </p>
               </div>
-              <button id="btn-replace-ex" type="button" ${isLocked ? 'disabled' : ''} class="shrink-0 h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer disabled:opacity-45">Substituir</button>
+              <button id="btn-replace-ex" type="button" ${isLocked ? 'disabled' : ''} class="shrink-0 h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer disabled:opacity-45">Substituir</button>
             </div>
             ${getCircuitDividerSvg()}
 
+            ${progressionCardHtml}
+
             <div class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex-wrap">
               <span class="text-xs text-[var(--muted-foreground)] tabular-nums">⏱ Descanso: <strong>AQ ${formatTime(exRest.aqSec)}</strong> • <strong>REC ${formatTime(exRest.recSec)}</strong> • <strong>VÁL ${formatTime(exRest.valSec)}</strong>${exRest.isCustom ? ' • Personalizado' : ''}</span>
-              <button id="btn-toggle-ex-rest" type="button" class="h-7 px-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">${state.showExRestQuickEdit ? 'Ocultar' : 'Ajustar'}</button>
+              <button id="btn-toggle-ex-rest" type="button" class="min-h-[36px] px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">${state.showExRestQuickEdit ? 'Ocultar' : 'Ajustar'}</button>
             </div>
             ${exRestInlineEditor}
 
@@ -4292,7 +4693,7 @@
                 <span class="text-xs text-[var(--muted-foreground)]">Passo:</span>
                 ${stepOptions}
               </div>
-              ${exHist.lastSets.length > 0 ? `<button id="btn-copy-all-prev" type="button" ${isLocked ? 'disabled' : ''} class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer disabled:opacity-45">Copiar anterior</button>` : '<span class="text-xs text-[var(--muted-foreground)]">1º registro</span>'}
+              ${exHist.lastSets.length > 0 ? `<button id="btn-copy-all-prev" type="button" ${isLocked ? 'disabled' : ''} class="h-11 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer disabled:opacity-45">Copiar anterior</button>` : '<span class="text-xs text-[var(--muted-foreground)]">1º registro</span>'}
             </div>
 
             ${ex.lastTech !== 'none' ? `
@@ -4301,7 +4702,7 @@
               </div>
             ` : ''}
 
-            <div class="space-y-2.5">${setsHtml}</div>
+            <div class="space-y-3">${setsHtml}</div>
           </section>
 
           ${renderCardioPanelHtml(log, false, isLocked)}
@@ -7184,6 +7585,41 @@
                 exercisesSnapshot: recordedExercises
               };
 
+              // Compute delta vs previous saved session & PRs BEFORE inserting today's snapshot
+              const prevSameWorkoutSnap = state.historyEntries
+                .filter((h) => h.userId === latestMember.id && h.workoutId === latestStats.workoutMeta.id && h.date !== getTodayIso())
+                .map((h) => normalizeSnapshotEntry(h))
+                .sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] || null;
+
+              const sessionPRs = [];
+              if (!latestStats.isCardioWorkout) {
+                latestStats.userWorkoutData.exercises.forEach((ex) => {
+                  const hist = getRealExerciseHistory(ex.name);
+                  if (hist.maxVal1Rm <= 0 && hist.maxValScore <= 0) return;
+                  let bestSet = null;
+                  let bestRm = 0;
+                  ex.sets.forEach((s) => {
+                    if (s && s.done && s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0) {
+                      const rm = calcEpley1Rm(s.weight, s.reps);
+                      if (rm >= bestRm) {
+                        bestRm = rm;
+                        bestSet = s;
+                      }
+                    }
+                  });
+                  if (bestSet && (bestRm > hist.maxVal1Rm || (toFiniteNumber(bestSet.weight, 0) * toFiniteNumber(bestSet.reps, 0)) > hist.maxValScore)) {
+                    sessionPRs.push({
+                      name: ex.name,
+                      shortName: ex.shortName || ex.name,
+                      weight: toFiniteNumber(bestSet.weight, 0),
+                      reps: toFiniteNumber(bestSet.reps, 0),
+                      est1Rm: bestRm,
+                      prev1Rm: hist.maxVal1Rm
+                    });
+                  }
+                });
+              }
+
               const snap = normalizeSnapshotEntry(rawSnap);
               const validatedSnap = JSON.parse(JSON.stringify(snap));
 
@@ -7219,64 +7655,100 @@
               const nextWid = getNextWorkoutIdInSequence(validatedSnap.workoutId);
               const nextMeta = getWorkoutMeta(nextWid);
 
-              openSheet(`
-                <div class="text-center space-y-2 pt-1">
-                  <div class="w-12 h-12 mx-auto rounded-2xl soft-success-bg border soft-success-border text-[var(--success)] flex items-center justify-center text-xl font-bold">✓</div>
-                  <h2 class="text-base font-bold text-[var(--foreground)]">Sessão Finalizada &amp; Bloqueada!</h2>
-                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutId)} • ${escapeHtml(validatedSnap.workoutName)} gravado em ${escapeHtml(validatedSnap.date)} (bloqueado contra reabertura acidental)</p>
-                </div>
+              const volDeltaKg = prevSameWorkoutSnap ? (validatedSnap.volumeKg - prevSameWorkoutSnap.volumeKg) : 0;
+              const volDeltaPct = (prevSameWorkoutSnap && prevSameWorkoutSnap.volumeKg > 0)
+                ? Math.round((volDeltaKg / prevSameWorkoutSnap.volumeKg) * 1000) / 10
+                : 0;
+              const resumoHeadline = (!latestStats.isCardioWorkout && prevSameWorkoutSnap && volDeltaKg > 0)
+                ? `Você superou o último ${escapeHtml(validatedSnap.workoutId)}!`
+                : (sessionPRs.length > 0
+                    ? `Sessão com ${sessionPRs.length} Novo${sessionPRs.length === 1 ? '' : 's'} PR${sessionPRs.length === 1 ? '' : 's'}!`
+                    : 'Sessão Finalizada &amp; Bloqueada!');
+              const volDeltaText = prevSameWorkoutSnap
+                ? `${volDeltaKg >= 0 ? '+' : ''}${formatNumber(volDeltaKg)} kg (${volDeltaPct >= 0 ? '+' : ''}${String(volDeltaPct.toFixed(1)).replace('.', ',')}%)`
+                : '1ª sessão salva deste treino';
+              const volDeltaClass = prevSameWorkoutSnap
+                ? (volDeltaKg >= 0 ? 'text-[var(--success)]' : 'text-[var(--warning)]')
+                : 'text-[var(--muted-foreground)]';
 
-                <div class="p-3.5 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+              openSheet(`
+                <div id="post-save-summary-card" class="rounded-3xl hero-glow-card border soft-primary-border p-4 space-y-3 animate-pop">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <span class="text-xs font-bold px-2.5 py-1 rounded-lg soft-success-bg border soft-success-border text-[var(--success)]">✓ Sessão Salva &amp; Bloqueada</span>
+                    <span class="text-xs font-bold tabular-nums text-[var(--muted-foreground)]">${validatedSnap.durationMin} min • ${escapeHtml(validatedSnap.workoutId)}</span>
+                  </div>
+
+                  <div class="space-y-1">
+                    <h2 class="text-lg font-black text-[var(--foreground)] leading-snug">${resumoHeadline}</h2>
+                    <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutName)} gravado em ${escapeHtml(validatedSnap.date)} (bloqueado contra reabertura acidental).</p>
+                  </div>
+
                   ${validatedSnap.workoutId === 'CARDIO' ? `
-                    <div class="grid grid-cols-2 gap-2 text-center">
-                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div class="p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
                         <p class="text-xs text-[var(--muted-foreground)]">Modalidade</p>
-                        <p class="text-sm font-bold">${escapeHtml(validatedSnap.cardio ? validatedSnap.cardio.machineLabel : 'Cardio')}</p>
+                        <p class="text-base font-black text-[var(--foreground)]">${escapeHtml(validatedSnap.cardio ? validatedSnap.cardio.machineLabel : 'Cardio')}</p>
                       </div>
-                      <div class="p-2 rounded-xl bg-[var(--card)]">
+                      <div class="p-3 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
                         <p class="text-xs text-[var(--muted-foreground)]">Tempo Total</p>
-                        <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
+                        <p class="text-base font-black tabular-nums text-[var(--foreground)]">${validatedSnap.durationMin} min</p>
                       </div>
                     </div>
                   ` : `
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                      <div class="p-2 rounded-xl bg-[var(--card)]">
-                        <p class="text-xs text-[var(--muted-foreground)]">Volume</p>
-                        <p class="text-sm font-bold tabular-nums">${formatNumber(validatedSnap.volumeKg)} kg</p>
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 space-y-0.5">
+                        <p class="text-xs text-[var(--muted-foreground)]">Volume Total</p>
+                        <p class="text-lg font-black tabular-nums text-[var(--foreground)]">${formatNumber(validatedSnap.volumeKg)} kg</p>
+                        <p class="text-xs font-bold ${volDeltaClass} tabular-nums">${volDeltaText}</p>
                       </div>
-                      <div class="p-2 rounded-xl bg-[var(--card)]">
-                        <p class="text-xs text-[var(--muted-foreground)]">Séries</p>
-                        <p class="text-sm font-bold tabular-nums">${validatedSnap.completedSetsTotal}/${validatedSnap.plannedSetsTotal}</p>
-                      </div>
-                      <div class="p-2 rounded-xl bg-[var(--card)]">
-                        <p class="text-xs text-[var(--muted-foreground)]">Tempo</p>
-                        <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
+                      <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 space-y-0.5">
+                        <p class="text-xs text-[var(--muted-foreground)]">Recordes Batidos</p>
+                        <p class="text-lg font-black tabular-nums text-[var(--primary)]">${sessionPRs.length > 0 ? `${sessionPRs.length} Novo${sessionPRs.length === 1 ? '' : 's'} PR${sessionPRs.length === 1 ? '' : 's'}` : 'Sem PR novo'}</p>
+                        <p class="text-xs font-semibold text-[var(--muted-foreground)] truncate">${sessionPRs.length > 0 ? escapeHtml(sessionPRs.slice(0, 2).map((p) => p.shortName).join(' & ')) : 'Base oficial registrada'}</p>
                       </div>
                     </div>
-                    ${validatedSnap.abandonedCount > 0 ? `
-                      <p class="text-xs font-semibold text-[var(--warning)]">⚠ ${validatedSnap.abandonedCount} exercício(s) pulado(s) salvo(s) como ABANDONADO.</p>
-                    ` : ''}
-                    ${validatedSnap.cardio ? `
-                      <p class="text-xs font-semibold text-[var(--success)]">✓ Cardio incluído: ${escapeHtml(validatedSnap.cardio.machineLabel)} (${validatedSnap.cardio.minutes} min)</p>
-                    ` : ''}
-                    <div class="flex items-center justify-between gap-2 text-xs pt-1 border-t border-[var(--card-border)] flex-wrap">
-                      <span class="tabular-nums">Reps: <strong>${validatedSnap.actualRepsTotal}</strong> / Meta: <strong>${validatedSnap.targetRepsTotal}</strong></span>
+                    <div class="flex items-center justify-between gap-2 text-xs px-1 flex-wrap tabular-nums">
+                      <span class="text-[var(--muted-foreground)]">Séries: <strong class="text-[var(--foreground)]">${validatedSnap.completedSetsTotal}/${validatedSnap.plannedSetsTotal}</strong> • Reps: <strong class="text-[var(--foreground)]">${validatedSnap.actualRepsTotal}/${validatedSnap.targetRepsTotal}</strong></span>
                       <span class="font-bold px-2 py-0.5 rounded-md ${savedRepBadge.badgeClass}">${savedRepBadge.short}</span>
                     </div>
                   `}
-                  <p class="text-xs text-[var(--muted-foreground)]">
+                </div>
+
+                ${sessionPRs.length > 0 ? `
+                  <div class="rounded-2xl bg-[var(--content)] border border-[var(--border)] p-3.5 space-y-2">
+                    <p class="text-xs font-bold text-[var(--foreground)]">Destaques de Força (1RM Estimado)</p>
+                    ${sessionPRs.slice(0, 4).map((pr) => {
+                      const prDelta = pr.prev1Rm > 0 ? Math.round(((pr.est1Rm - pr.prev1Rm) / pr.prev1Rm) * 1000) / 10 : 0;
+                      return `
+                        <div class="rounded-xl soft-success-bg border soft-success-border px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                          <span class="font-bold text-[var(--foreground)] truncate">${escapeHtml(pr.shortName)} • ${pr.weight} kg × ${pr.reps}</span>
+                          <span class="font-black text-[var(--success)] tabular-nums shrink-0">${pr.est1Rm} kg${prDelta > 0 ? ` (+${String(prDelta.toFixed(1)).replace('.', ',')}%)` : ''}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+
+                <div class="px-1 space-y-1 text-xs">
+                  ${validatedSnap.abandonedCount > 0 ? `
+                    <p class="font-semibold text-[var(--warning)]">⚠ ${validatedSnap.abandonedCount} exercício(s) pulado(s) salvo(s) como ABANDONADO.</p>
+                  ` : ''}
+                  ${validatedSnap.cardio && validatedSnap.workoutId !== 'CARDIO' ? `
+                    <p class="font-semibold text-[var(--success)]">✓ Cardio incluído: ${escapeHtml(validatedSnap.cardio.machineLabel)} (${validatedSnap.cardio.minutes} min)</p>
+                  ` : ''}
+                  <p class="text-[var(--muted-foreground)]">
                     ${persistedOk ? '✓ Persistido no armazenamento local (localStorage).' : 'Salvo em memória desta sessão (storage indisponível).'}
                   </p>
                 </div>
 
                 <div class="space-y-2">
-                  <button id="btn-snap-start-next" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-                    Próximo na Sequência: ${escapeHtml(nextWid)} (${escapeHtml(nextMeta.name)}) →
+                  <button id="btn-snap-start-next" type="button" class="w-full h-12 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+                    &#9654; Próximo na Sequência: ${escapeHtml(nextWid)} (${escapeHtml(nextMeta.name)})
                   </button>
-                  <button id="btn-snap-goto-history" type="button" class="w-full h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
+                  <button id="btn-snap-goto-history" type="button" class="w-full h-11 rounded-2xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
                     Ver Snapshot no Histórico →
                   </button>
-                  <button id="btn-snap-goto-home" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+                  <button id="btn-snap-goto-home" type="button" class="w-full h-11 rounded-2xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
                     Ir para Dashboard (Hoje)
                   </button>
                 </div>
@@ -7668,6 +8140,84 @@
             render();
           };
 
+          const startSuggestedBtn = document.getElementById('btn-home-start-suggested');
+          if (startSuggestedBtn) startSuggestedBtn.onclick = () => {
+            const sug = getSuggestedWorkoutForToday(uid);
+            const targetWid = sug.workoutId;
+            const applySuggested = () => {
+              const targetBlock = state.workouts[targetWid] ? state.workouts[targetWid].block : 'full_body';
+              if (targetBlock === 'upper_lower') {
+                state.homeSelectedChoice = 'custom';
+                state.homeCustomSubChoice = targetWid;
+              } else {
+                state.homeSelectedChoice = targetWid;
+                state.homeCustomSubChoice = '';
+              }
+              state.homeLoadedWorkoutId = targetWid;
+              if (log.activeWorkoutId !== targetWid) {
+                log.selectedExerciseIdx = 0;
+              }
+              log.activeWorkoutId = targetWid;
+              log.activeBlock = targetBlock;
+              log.finishedToday = isWorkoutLockedToday(log, targetWid);
+              if (!log.finishedToday) log.clockRunning = true;
+              saveActiveSession();
+              state.activeTab = 'treinar';
+              render();
+              showToast(`${targetWid} (${getWorkoutMeta(targetWid).name}) pronto!`);
+            };
+            if (targetWid !== log.activeWorkoutId && log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId) && hasUnloggedActiveWorkout(uid)) {
+              openAbandonWorkoutModal({
+                title: 'Trocar de Treino?',
+                message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                confirmLabel: 'Abandonar e Trocar',
+                onConfirm: () => {
+                  abandonActiveWorkout(uid);
+                  applySuggested();
+                }
+              });
+              return;
+            }
+            applySuggested();
+          };
+
+          const pickOtherBtn = document.getElementById('btn-home-pick-other');
+          if (pickOtherBtn) pickOtherBtn.onclick = () => {
+            const sel = document.getElementById('home-workout-selector');
+            if (sel && typeof sel.scrollIntoView === 'function') sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (sel && typeof sel.focus === 'function') sel.focus();
+            showToast('Selecione qualquer treino Upper/Lower, Full Body ou Livre abaixo.');
+          };
+
+          const quickCardioBtn = document.getElementById('btn-home-quick-cardio');
+          if (quickCardioBtn) quickCardioBtn.onclick = () => {
+            const applyCardio = () => {
+              state.homeSelectedChoice = 'CARDIO';
+              state.homeCustomSubChoice = '';
+              state.homeLoadedWorkoutId = 'CARDIO';
+              log.activeWorkoutId = 'CARDIO';
+              log.activeBlock = 'cardio';
+              log.finishedToday = isWorkoutLockedToday(log, 'CARDIO');
+              saveActiveSession();
+              state.activeTab = 'treinar';
+              render();
+              showToast('Dia Só de Cardio carregado!');
+            };
+            if (log.activeWorkoutId !== 'CARDIO' && log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId) && hasUnloggedActiveWorkout(uid)) {
+              openAbandonWorkoutModal({
+                title: 'Ir para Cardio?',
+                message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                confirmLabel: 'Abandonar e Ir p/ Cardio',
+                onConfirm: () => {
+                  abandonActiveWorkout(uid);
+                  applyCardio();
+                }
+              });
+              return;
+            }
+            applyCardio();
+          };
+
           const timeSel = document.getElementById('home-time-filter');
           if (timeSel) timeSel.onchange = (e) => { state.homeTimeFilter = e.target.value; render(); };
 
@@ -7772,6 +8322,12 @@
           const uid = getEffectiveUserId();
           const { log, workoutMeta, userWorkoutData } = getActiveWorkoutContext(uid);
 
+          const toggleSwitcherBtn = document.getElementById('btn-toggle-switcher');
+          if (toggleSwitcherBtn) toggleSwitcherBtn.onclick = () => {
+            state.treinarSwitcherOpen = !state.treinarSwitcherOpen;
+            render();
+          };
+
           document.querySelectorAll('[data-switch-user]').forEach((btn) => {
             btn.onclick = () => {
               state.activeUserId = btn.dataset.switchUser;
@@ -7826,6 +8382,7 @@
                 log.activeBlock = wid === 'CUSTOM' ? 'custom' : (wid === 'CARDIO' ? 'cardio' : state.workouts[wid].block);
                 log.selectedExerciseIdx = 0;
                 log.finishedToday = isWorkoutLockedToday(log, wid);
+                state.treinarSwitcherOpen = false;
                 saveActiveSession();
                 render();
               };
@@ -7846,6 +8403,9 @@
           });
 
           bindCardioEvents(uid, log.activeWorkoutId === 'CARDIO');
+
+          const restCfgBtnEarly = document.getElementById('btn-open-rest-config');
+          if (restCfgBtnEarly) restCfgBtnEarly.onclick = openRestConfigSheet;
 
           const editCustEmpty = document.getElementById('btn-treinar-edit-custom');
           if (log.activeWorkoutId === 'CARDIO' || !userWorkoutData || userWorkoutData.exercises.length === 0) {
@@ -7882,11 +8442,14 @@
           const editCustBtn = document.getElementById('btn-treinar-edit-custom');
           if (editCustBtn) editCustBtn.onclick = () => { if (isLocked) return warnLocked(); openCustomWorkoutBuilder(); };
 
-          const restCfgBtn = document.getElementById('btn-open-rest-config');
-          if (restCfgBtn) restCfgBtn.onclick = openRestConfigSheet;
-
           const toggleExRestBtn = document.getElementById('btn-toggle-ex-rest');
           if (toggleExRestBtn) toggleExRestBtn.onclick = () => { state.showExRestQuickEdit = !state.showExRestQuickEdit; render(); };
+
+          const toggleDoneSetsBtn = document.getElementById('btn-toggle-done-sets');
+          if (toggleDoneSetsBtn) toggleDoneSetsBtn.onclick = () => { state.showAllDoneSets = !state.showAllDoneSets; render(); };
+
+          const togglePlatesBtn = document.getElementById('btn-toggle-plates');
+          if (togglePlatesBtn) togglePlatesBtn.onclick = () => { state.showPlateHelper = !state.showPlateHelper; render(); };
 
           const resetExRestBtn = document.getElementById('btn-reset-ex-rest');
           if (resetExRestBtn) resetExRestBtn.onclick = () => { if (isLocked) return warnLocked(); delete ex.customRest; render(); showToast('Descanso deste exercício voltou ao padrão.'); };
@@ -7930,20 +8493,54 @@
             btn.onclick = () => { state.weightStep = Number(btn.dataset.weightStep); render(); };
           });
 
-          const copyAll = document.getElementById('btn-copy-all-prev');
-          if (copyAll) copyAll.onclick = () => {
+          const performAutofillAll = () => {
             if (isLocked) return warnLocked();
+            triggerHaptic(18);
             const hist = getRealExerciseHistory(ex.name);
-            ex.sets.forEach((s, idx) => {
-              if (!s.done && hist.lastSets[idx]) {
-                s.weight = hist.lastSets[idx].weight;
-                s.reps = hist.lastSets[idx].reps;
+            let filledCount = 0;
+            if (hist.lastSets.length > 0) {
+              let lastKnown = null;
+              ex.sets.forEach((s, idx) => {
+                const candidate = (hist.lastSets[idx] && toFiniteNumber(hist.lastSets[idx].weight, 0) > 0)
+                  ? hist.lastSets[idx]
+                  : lastKnown;
+                if (candidate) lastKnown = candidate;
+                if (!s.done && candidate) {
+                  s.weight = candidate.weight;
+                  s.reps = candidate.reps;
+                  filledCount += 1;
+                }
+              });
+            } else {
+              const focusSet = ex.sets.find((s) => !s.done) || ex.sets[0];
+              if (focusSet) {
+                ex.sets.forEach((s) => {
+                  if (!s.done && s !== focusSet && s.phase === focusSet.phase) {
+                    s.weight = focusSet.weight;
+                    s.reps = focusSet.reps;
+                    filledCount += 1;
+                  }
+                });
+                if (filledCount === 0) {
+                  ex.sets.forEach((s) => {
+                    if (!s.done && s !== focusSet) {
+                      s.weight = focusSet.weight;
+                      filledCount += 1;
+                    }
+                  });
+                }
               }
-            });
+            }
             saveActiveSession();
             render();
-            showToast('Valores do último registro real aplicados!');
+            showToast(filledCount > 0 ? `⚡ ${filledCount} série(s) preenchida(s) automaticamente!` : '⚡ Todas as séries já estão ajustadas.');
           };
+
+          const autofillAllBtn = document.getElementById('btn-autofill-all');
+          if (autofillAllBtn) autofillAllBtn.onclick = performAutofillAll;
+
+          const copyAll = document.getElementById('btn-copy-all-prev');
+          if (copyAll) copyAll.onclick = performAutofillAll;
 
           document.querySelectorAll('[data-set-tech]').forEach((sel) => {
             sel.onchange = (e) => {
@@ -8502,10 +9099,27 @@
       ];
 
       const BOOT_TIPS = [
-        'O descanso dispara automaticamente ao concluir qualquer série.',
-        'Sem sinal na academia? Treine offline e sincronize depois.',
-        'Toque no emblema acima para energizar o circuito PCB.'
+        'No Modo Foco, suas séries concluídas se recolhem para destacar a série atual.',
+        'O descanso dispara automaticamente com alarme incisivo que só para quando você tocar.',
+        'Sem sinal na academia? Treine offline e sincronize depois na Conta Google.'
       ];
+
+      function getComfortGreetingPtBr() {
+        const h = new Date().getHours();
+        if (h < 12) return 'Bom dia';
+        if (h < 18) return 'Boa tarde';
+        return 'Boa noite';
+      }
+
+      function toggleBootComfortTheme() {
+        const { useDark } = resolveActiveThemeTokens();
+        state.themeMode = useDark ? 'light' : 'dark';
+        state.savedThemeMode = state.themeMode;
+        applyThemeTokens();
+        saveVisualPrefs();
+        render();
+        renderBootGate();
+      }
 
       let bootGateTickTimer = null;
       let bootGateAutoCloseTimer = null;
@@ -8708,20 +9322,26 @@
         const overlay = document.getElementById('auth-boot-overlay');
         if (!overlay || !state.bootGate.active || state.bootGate.phase === 'closed') return;
         overlay.classList.remove('hidden');
+        const { useDark } = resolveActiveThemeTokens();
+        const themeToggleLabel = useDark ? '☀️ Claro' : '🌙 Escuro';
+        const themeToggleBtnHtml = `<button id="btn-boot-comfort-theme" type="button" aria-label="Alternar conforto visual entre Claro e Escuro" class="min-h-[44px] px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform shrink-0">${themeToggleLabel}</button>`;
 
         if (state.bootGate.phase === 'loading') {
           overlay.innerHTML = `
             <section id="boot-screen-loading" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold uppercase tracking-widest text-[var(--muted-foreground)]">Inicializando Sistema</span>
-                <span class="text-xs font-bold px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] tabular-nums">${escapeHtml(state.betaBuild.version)}</span>
+                <span class="text-xs font-bold px-2.5 py-1.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] truncate">Preparando seu Ambiente</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${themeToggleBtnHtml}
+                  <span class="text-xs font-bold px-2.5 py-1.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] tabular-nums">${escapeHtml(state.betaBuild.version)}</span>
+                </div>
               </div>
 
               <div class="flex flex-col items-center justify-center gap-4 py-2">
                 <div class="relative flex items-center justify-center">
-                  <div class="hero-emblem-aura w-60 h-40 rounded-full absolute pointer-events-none"></div>
+                  <div class="boot-halo-soft w-64 h-44 rounded-full absolute pointer-events-none"></div>
                   <div id="boot-pulse-fx" class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true"></div>
-                  <button id="btn-boot-logo-pulse" type="button" aria-label="Tocar no emblema para energizar o circuito" class="relative z-10 w-60 h-36 rounded-3xl bg-[var(--card)] border border-[var(--border)] flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform">
+                  <button id="btn-boot-logo-pulse" type="button" aria-label="Tocar no emblema para acelerar o preparo" class="relative z-10 w-64 h-40 rounded-[28px] boot-comfort-card border soft-primary-border flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-transform">
                     <svg class="w-48 h-24" viewBox="0 0 64 36" fill="none" aria-hidden="true">
                       <rect id="boot-plate-l3" class="plate-piece" x="3" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" stroke="#101012" stroke-width="0.9" />
                       <rect id="boot-plate-l2" class="plate-piece" x="7" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" stroke="#101012" stroke-width="0.9" />
@@ -8741,7 +9361,7 @@
                       <circle cx="36.5" cy="14.5" r="1.05" fill="var(--primary-glow)" />
                       <circle cx="43" cy="18" r="1.2" fill="#f8f8f8" />
                     </svg>
-                    <span class="text-xs font-semibold text-[var(--muted-foreground)]">Toque para energizar</span>
+                    <span class="text-xs font-bold px-3 py-1 rounded-full soft-primary-bg border soft-primary-border text-[var(--primary)]">⚡ Toque para acelerar o preparo</span>
                   </button>
                 </div>
 
@@ -8755,23 +9375,23 @@
               </div>
 
               <div class="space-y-3">
-                <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 space-y-2.5">
+                <div class="rounded-3xl boot-comfort-card border border-[var(--border)] p-4 space-y-3">
                   <div class="flex items-end justify-between gap-2">
                     <div class="min-w-0">
                       <p id="boot-stage-label" class="text-xs font-bold text-[var(--foreground)] truncate"></p>
                       <p id="boot-stage-sub" class="text-xs text-[var(--muted-foreground)] truncate"></p>
                     </div>
-                    <span id="boot-pct" class="text-xl font-black tabular-nums text-[var(--foreground)] leading-none">0%</span>
+                    <span id="boot-pct" class="text-2xl font-black tabular-nums text-[var(--foreground)] leading-none">0%</span>
                   </div>
-                  <div class="w-full h-2.5 rounded-full bg-[var(--content)] overflow-hidden relative">
+                  <div class="w-full h-3 rounded-full bg-[var(--content)] overflow-hidden relative">
                     <div id="boot-bar-fill" class="h-full rounded-full relative overflow-hidden progress-shimmer transition-all duration-150" style="width:0%; background-color:var(--primary)"></div>
                   </div>
-                  <ul id="boot-checklist" class="pt-1 space-y-1.5 text-xs"></ul>
+                  <ul id="boot-checklist" class="pt-1 space-y-2 text-xs"></ul>
                 </div>
 
-                <button id="btn-boot-next-tip" type="button" class="w-full min-h-[56px] rounded-2xl bg-[var(--content)] border border-[var(--border)] px-3.5 py-2.5 text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform">
+                <button id="btn-boot-next-tip" type="button" class="w-full min-h-[60px] rounded-2xl bg-[var(--card)] border border-[var(--border)] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform">
                   <div class="min-w-0 space-y-0.5">
-                    <p class="text-xs font-bold uppercase tracking-wider" style="color:var(--primary-glow)">Dica Rápida • <span id="boot-tip-counter" class="tabular-nums">${state.bootGate.tipIdx + 1}/${BOOT_TIPS.length}</span></p>
+                    <p class="text-xs font-bold uppercase tracking-wider" style="color:var(--primary-glow)">Dica de Experiência • <span id="boot-tip-counter" class="tabular-nums">${state.bootGate.tipIdx + 1}/${BOOT_TIPS.length}</span></p>
                     <p id="boot-tip-text" class="text-xs text-[var(--foreground)] leading-snug">${escapeHtml(BOOT_TIPS[state.bootGate.tipIdx])}</p>
                   </div>
                   <span class="text-xs font-bold text-[var(--muted-foreground)] shrink-0">Próx. &rsaquo;</span>
@@ -8780,6 +9400,8 @@
             </section>
           `;
           updateBootProgressDom();
+          const bootThemeBtn = document.getElementById('btn-boot-comfort-theme');
+          if (bootThemeBtn) bootThemeBtn.addEventListener('click', toggleBootComfortTheme);
           const pulseBtn = document.getElementById('btn-boot-logo-pulse');
           if (pulseBtn) pulseBtn.addEventListener('click', triggerBootLogoPulse);
           const tipBtn = document.getElementById('btn-boot-next-tip');
@@ -8797,15 +9419,18 @@
 
         if (state.bootGate.phase === 'login') {
           const isCloudOk = Boolean(state.cloudAuth && state.cloudAuth.sdkAvailable !== false);
+          const greeting = getComfortGreetingPtBr();
+          const sug = getSuggestedWorkoutForToday('me');
+          const sMeta = getWorkoutMeta(sug.workoutId);
           const badgeHtml = isCloudOk
-            ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg soft-success-bg border soft-success-border shrink-0" style="color:var(--success)"><span class="w-1.5 h-1.5 rounded-full" style="background-color:var(--success)"></span>Nuvem Ativa</span>`
-            : `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">Modo Local</span>`;
+            ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-xl soft-success-bg border soft-success-border shrink-0" style="color:var(--success)"><span class="w-1.5 h-1.5 rounded-full" style="background-color:var(--success)"></span>Nuvem Ativa</span>`
+            : `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">Modo Local</span>`;
           overlay.innerHTML = `
             <section id="boot-screen-login" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
-              <div class="space-y-5">
+              <div class="space-y-4">
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-12 h-10 rounded-xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-center shrink-0">
+                    <div class="w-12 h-11 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-center shrink-0">
                       <svg class="w-10 h-7" viewBox="0 0 64 36" fill="none" aria-hidden="true">
                         <rect x="3" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" />
                         <rect x="7" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" />
@@ -8826,26 +9451,38 @@
                         <span class="text-sm font-black brand-wordmark" style="color:var(--primary-glow)">AUTOMATE</span>
                         <span class="text-sm font-black brand-wordmark text-[var(--foreground)]">GYM</span>
                       </div>
-                      <p class="text-xs text-[var(--muted-foreground)] truncate">by Automate Team</p>
+                      <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(greeting)} • Automate Team</p>
                     </div>
                   </div>
-                  ${badgeHtml}
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${themeToggleBtnHtml}
+                    ${badgeHtml}
+                  </div>
                 </div>
 
-                <div class="relative rounded-3xl bg-[var(--card)] border border-[var(--border)] px-5 py-6 overflow-hidden space-y-3">
-                  <div class="hero-emblem-aura w-56 h-56 rounded-full absolute -right-14 -top-16 pointer-events-none"></div>
+                <div class="relative rounded-3xl hero-glow-card border soft-primary-border p-5 overflow-hidden space-y-3.5">
+                  <div class="boot-halo-soft w-56 h-56 rounded-full absolute -right-14 -top-16 pointer-events-none"></div>
                   <div class="relative space-y-2.5">
-                    <h1 id="login-hero-title" class="text-2xl font-black tracking-tight leading-tight text-[var(--foreground)]">
-                      Treine no ritmo.<br />Sincronize na nuvem.
+                    <h1 id="login-hero-title" class="text-2xl font-black tracking-tight leading-snug text-[var(--foreground)]">
+                      Seu treino no foco.<br />Sem distrações.
                     </h1>
                     <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
-                      Registro rápido com uma mão, descanso automático incisivo e backup contínuo na sua Conta Google.
+                      Séries no alcance do polegar, descanso automático inteligente e backup seguro na sua Conta Google.
                     </p>
                   </div>
-                  <div class="relative pt-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--foreground)]">
+
+                  <div class="relative rounded-2xl bg-[var(--card)] border border-[var(--border)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs text-[var(--muted-foreground)]">Pronto para hoje</p>
+                      <p class="text-xs font-bold text-[var(--foreground)] truncate">${escapeHtml(sMeta.id)} • ${escapeHtml(sMeta.name)}</p>
+                    </div>
+                    <span class="text-xs font-bold px-2.5 py-1 rounded-lg soft-primary-bg border soft-primary-border text-[var(--primary)] shrink-0">1 toque</span>
+                  </div>
+
+                  <div class="relative pt-2.5 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--foreground)]">
                     <span class="inline-flex items-center gap-1.5">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11" /></svg>
-                      9 Treinos + Cardio
+                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" /></svg>
+                      Modo Foco
                     </span>
                     <span class="inline-flex items-center gap-1.5">
                       <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>
@@ -8853,13 +9490,13 @@
                     </span>
                     <span class="inline-flex items-center gap-1.5">
                       <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></svg>
-                      Offline-Ready
+                      100% Offline
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div class="space-y-3">
+              <div class="rounded-3xl boot-comfort-card border border-[var(--border)] p-4 space-y-3">
                 ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold px-3 py-2 rounded-xl soft-error-bg border border-[var(--error)] text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
 
                 <div class="space-y-1.5">
@@ -8872,20 +9509,16 @@
                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
                       </svg>
                     </span>
-                    <span>${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Conta Google'}</span>
+                    <span>${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Continuar com Conta Google'}</span>
                   </button>
-                  <p class="text-xs text-center text-[var(--muted-foreground)]">Migra automaticamente os treinos salvos neste aparelho.</p>
+                  <p class="text-xs text-center text-[var(--muted-foreground)]">Salva e sincroniza seus treinos e recordes automaticamente.</p>
                 </div>
 
-                <button id="btn-login-offline" type="button" class="w-full h-12 px-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform">
-                  <svg class="w-4 h-4 shrink-0 text-[var(--muted-foreground)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-                    <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-                    <line x1="12" y1="20" x2="12.01" y2="20" />
-                    <line x1="2" y1="2" x2="22" y2="22" />
+                <button id="btn-login-offline" type="button" class="w-full h-12 px-4 rounded-2xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform">
+                  <svg class="w-4 h-4 shrink-0 text-[var(--primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
                   </svg>
-                  <span>Treinar Agora sem Conta (Modo Local)</span>
+                  <span>Começar Agora neste Aparelho (Sem Conta)</span>
                 </button>
 
                 <div class="pt-1 border-t border-[var(--card-border)]">
@@ -8898,25 +9531,25 @@
                   </button>
 
                   <div id="login-pin-panel" class="${state.bootGate.pinOpen ? '' : 'hidden'} pt-2 space-y-2.5">
-                    <div id="login-pin-box" class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 space-y-2">
+                    <div id="login-pin-box" class="rounded-2xl bg-[var(--background)] border border-[var(--border)] p-3 space-y-2">
                       <div class="flex items-center justify-between gap-2 text-xs">
                         <span class="font-semibold text-[var(--muted-foreground)]">Digite o PIN de 4 dígitos</span>
                         <span class="font-bold text-[var(--foreground)]">Exclusivo Master</span>
                       </div>
                       <div class="grid grid-cols-4 gap-2 py-1">
-                        <div class="login-pin-slot h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
-                        <div class="login-pin-slot h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
-                        <div class="login-pin-slot h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
-                        <div class="login-pin-slot h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
+                        <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
+                        <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
+                        <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
+                        <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
                       </div>
                       <p id="login-pin-feedback" class="${state.bootGate.pinError ? '' : 'hidden'} text-xs font-semibold text-[var(--error)]">${escapeHtml(state.bootGate.pinError)}</p>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Teclado numérico PIN Master">
-                      ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button data-login-pin-key="${d}" type="button" class="h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">${d}</button>`).join('')}
-                      <button id="btn-login-pin-back" type="button" aria-label="Apagar último dígito" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] cursor-pointer active:scale-95 transition-transform">&#9003;</button>
-                      <button data-login-pin-key="0" type="button" class="h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">0</button>
-                      <button id="btn-login-pin-submit" type="button" class="h-11 rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-transform" style="background-color:var(--primary); color:var(--primary-foreground)">Liberar</button>
+                    <div class="grid grid-cols-3 gap-2" role="group" aria-label="Teclado numérico PIN Master">
+                      ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button data-login-pin-key="${d}" type="button" class="h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">${d}</button>`).join('')}
+                      <button id="btn-login-pin-back" type="button" aria-label="Apagar último dígito" class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] cursor-pointer active:scale-95 transition-transform">&#9003;</button>
+                      <button data-login-pin-key="0" type="button" class="h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">0</button>
+                      <button id="btn-login-pin-submit" type="button" class="h-12 rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-transform" style="background-color:var(--primary); color:var(--primary-foreground)">Liberar</button>
                     </div>
                   </div>
                 </div>
@@ -8925,6 +9558,8 @@
           `;
           updateLoginPinSlotsDom();
 
+          const loginThemeBtn = document.getElementById('btn-boot-comfort-theme');
+          if (loginThemeBtn) loginThemeBtn.addEventListener('click', toggleBootComfortTheme);
           const gBtn = document.getElementById('btn-login-google');
           if (gBtn) gBtn.addEventListener('click', signInWithGoogle);
           const offBtn = document.getElementById('btn-login-offline');
@@ -8978,30 +9613,41 @@
           const badgeText = profKey === 'master' ? 'Google Master Ativo' : (profKey === 'pin_master' ? 'PIN • Master Ativo' : 'Nuvem Google • Atleta');
           const tabs = isMasterProf ? ['Hoje', 'Treinar', 'Evolução', 'Cores', 'Admin'] : ['Hoje', 'Treinar', 'Evolução', 'Cores'];
           const accentOk = isMasterProf ? 'var(--primary-glow)' : 'var(--success)';
+          const sug = getSuggestedWorkoutForToday('me');
+          const sMeta = getWorkoutMeta(sug.workoutId);
           overlay.innerHTML = `
             <section id="boot-screen-welcome" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-bold uppercase tracking-widest text-[var(--muted-foreground)]">Sessão Pronta</span>
-                <span class="font-bold px-2.5 py-1 rounded-lg ${isMasterProf ? 'soft-primary-bg border soft-primary-border text-[var(--primary)]' : 'soft-success-bg border soft-success-border text-[var(--success)]'}">${badgeText}</span>
+                <span class="font-bold px-2.5 py-1 rounded-xl ${isMasterProf ? 'soft-primary-bg border soft-primary-border text-[var(--primary)]' : 'soft-success-bg border soft-success-border text-[var(--success)]'}">${badgeText}</span>
               </div>
 
               <div class="space-y-4">
-                <div class="flex flex-col items-center text-center gap-3 py-3">
-                  <div class="w-20 h-20 rounded-full border-2 flex items-center justify-center ${isMasterProf ? 'soft-primary-bg' : 'soft-success-bg'}" style="border-color:${accentOk}">
+                <div class="flex flex-col items-center text-center gap-3 py-2 relative">
+                  <div class="boot-halo-soft w-36 h-36 rounded-full absolute pointer-events-none"></div>
+                  <div class="relative w-20 h-20 rounded-full border-2 flex items-center justify-center ${isMasterProf ? 'soft-primary-bg' : 'soft-success-bg'}" style="border-color:${accentOk}">
                     <svg class="w-9 h-9" viewBox="0 0 24 24" fill="none" stroke="${accentOk}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                   </div>
-                  <div class="space-y-1">
+                  <div class="relative space-y-1">
                     <h2 class="text-xl font-black text-[var(--foreground)]">${isMasterProf ? 'Bem-vindo, Master!' : 'Pronto para treinar!'}</h2>
                     <p class="text-xs text-[var(--muted-foreground)]">${isMasterProf ? 'Aba Admin e Compartilhar liberados' : 'Histórico conectado com segurança'}</p>
                   </div>
                 </div>
 
-                <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 flex items-center gap-3">
+                <div class="rounded-2xl boot-comfort-card border border-[var(--border)] p-4 flex items-center gap-3">
                   <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-sm font-black shrink-0 ${isMasterProf ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]'}">${escapeHtml(getInitials(displayName))}</div>
                   <div class="min-w-0 space-y-0.5">
                     <p class="text-sm font-bold text-[var(--foreground)] truncate">${escapeHtml(displayName)}</p>
                     <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(displayEmail)}</p>
                   </div>
+                </div>
+
+                <div class="rounded-2xl hero-glow-card border soft-primary-border px-4 py-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <p class="text-[var(--muted-foreground)]">Sugerido hoje</p>
+                    <p class="font-bold text-[var(--foreground)] truncate">${escapeHtml(sMeta.id)} • ${escapeHtml(sMeta.name)}</p>
+                  </div>
+                  <span class="font-bold px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--primary)] shrink-0">Pronto</span>
                 </div>
 
                 <div class="space-y-1.5">
@@ -9012,8 +9658,8 @@
                 </div>
               </div>
 
-              <button id="btn-welcome-enter" type="button" class="w-full h-12 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer active:scale-95 transition-transform">
-                Entrar no App Agora
+              <button id="btn-welcome-enter" type="button" class="w-full h-14 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer active:scale-95 transition-transform">
+                Entrar no App Agora →
               </button>
             </section>
           `;

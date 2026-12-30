@@ -1,23 +1,28 @@
-# Automate Gym — Build Beta (`v1.7.1-alarm`)
+# Automate Gym — Build Beta (`v1.8.0-ux`)
 
 Aplicativo mobile web/PWA da **Automate Team** para registro ultrarrápido de treinos de musculação e cardio, com sincronização na nuvem (Firebase Auth + Realtime Database) e ergonomia *thumb-zone first*.
 
 - **App publicado (GitHub Pages):** https://thiagobentto-cell.github.io/automate-gym/
-- **Versão em vigor:** `v1.7.1-alarm`
-- **Service Worker PWA:** `automate-gym-pwa-v1-7-1` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
+- **Versão em vigor:** `v1.8.0-ux`
+- **Service Worker PWA:** `automate-gym-pwa-v1-8-0` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
 
-## Novidades da `v1.7.1-alarm`
+## Novidades da `v1.8.0-ux`
 
-- **Alarme Contínuo Mais Alto & Cadência Insistente (`1s`):**
-  - Saída Web Audio roteada por `DynamicsCompressorNode` (`threshold -16 dB`, `ratio 8:1`) com ganho de pico até `0.95` e volume padrão em `100%`.
-  - Pulsos contínuos acelerados para **`1s`** (em vez de `2s`), vibração reforçada (`[200, 60, 200]`) e animações visuais sincronizadas (`0.78s` logo / `0.55s` borda).
-  - Rajadas multi-toque no loop contínuo e no preview: **Biptonal** quádruplo (`square + sawtooth`), **Pulso Suave** em tríade ascendente e **Sino de Academia** duplo metálico.
-- **Nova Opção de Sirene (`Sirene`):**
-  - Novo timbre selecionável na aba **Personalizar** combinando duas camadas (`sawtooth` + `square`) com varredura contínua (`680 Hz → 1480 Hz → 700 Hz`) preenchendo o ciclo de `1s` até ação explícita do usuário (`Parar Alerta`, `Dispensar` ou concluir série).
+- **Hoje — Início Inteligente:**
+  - **Sequência Semanal** real de 7 dias diferenciando musculação e cardio.
+  - **Card Sugerido para Hoje** com início em 1 toque (`TR-06 → TR-07 → TR-08 → TR-09 → TR-06`), atalho para escolher outro treino ou **Dia Só de Cardio**.
+  - **Evolução vs. Semana Passada** com delta real de volume (`7d` vs `7d` anteriores) e cardio semanal (zero dados fictícios).
+- **Treinar — Modo Foco & Auxílios Inteligentes:**
+  - Seletor de blocos/treinos recolhível, séries concluídas compactas (`44px`, toque para reabrir) e card de destaque para a **Série Atual** no alcance do polegar.
+  - Sugestão de progressão de carga + **`⚡ Repetir Tudo`**, **Calculadora de Anilhas** por lado (barra olímpica `20 kg`) e detecção de **PR** em tempo real (1RM Epley).
+- **Resumo Pós-Treino Motivador:**
+  - Delta de volume comparado à última sessão salva do mesmo treino, destaques de novos PRs (1RM estimado) e CTA imediato para o próximo treino da sequência.
+- **Login & Loading Mais Bonitos e Confortáveis (`#auth-boot-overlay`):**
+  - Cartões suaves (`.boot-comfort-card` / `.boot-halo-soft`), saudação por horário, alternância **Claro/Escuro** já no Loading e no Login, prévia do treino sugerido de hoje e botões confortáveis (`h-12`/`h-14`).
 
-## Recursos Consolidados (`v1.7.0-login` & `v1.6.0-unificado`)
+## Recursos Consolidados (`v1.7.1-alarm`, `v1.7.0-login` & `v1.6.0-unificado`)
 
-- **Tela Interativa de Loading (Boot Mecânico PCB) & Login Oficial (`#auth-boot-overlay`):** montagem progressiva das anilhas, pulso interativo ao toque, checklist real de 4 etapas, **Entrar com Conta Google** (Firebase Auth), **Treinar Agora sem Conta (Modo Local)** e gaveta discreta de **PIN Master**.
+- **Alarme Contínuo Amplificado (`1s`) & Sirene:** saída com `DynamicsCompressorNode`, volume padrão `100%`, cadência de `1s` até ação explícita do usuário (`Parar Alerta`, `Dispensar` ou concluir série) e timbre **Sirene** (`sawtooth + square` `680 → 1480 → 700 Hz`).
 - **Temporizador Universal & Fluxo Inteligente:** descanso automático em qualquer série, auto-transição entre exercícios e sequência de treinos, marcação explícita de exercícios pulados como `ABANDONADO` (Calendário, `.xlsx`, `.csv`, `.json`, `.txt`), bloqueio de reabertura no mesmo dia (`lockedWorkouts`) e modal de confirmação de abandono (`0` séries).
 - **Cabeçalho Limpo & Acesso Master:** personalização concentrada na aba **Personalizar**, mantendo usuários ilimitados, compartilhamento e aba **Admin** exclusivos para a Conta Master (`thiagobentto@gmail.com` / PIN `9890`).
 

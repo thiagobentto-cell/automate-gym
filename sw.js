@@ -1,4 +1,4 @@
-const CACHE_NAME = 'automate-gym-pwa-v1-7-1';
+const CACHE_NAME = 'automate-gym-pwa-v1-8-0';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
