@@ -95,6 +95,21 @@
     .animate-logo-explode { animation: logoExplodeCore 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .animate-ring-explode { animation: logoExplodeRing 0.9s ease-out forwards; }
     .animate-screen-flash { animation: screenFlashFade 0.55s ease-out forwards; }
+    @keyframes logoParticleBurst {
+      0% { opacity: 1; transform: translate(0, 0) scale(1); }
+      75% { opacity: 0.92; transform: translate(var(--px, 0px), var(--py, -48px)) scale(1.15); }
+      100% { opacity: 0; transform: translate(var(--px, 0px), var(--py, -64px)) scale(0.2); }
+    }
+    .animate-particle-burst {
+      animation: logoParticleBurst 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes borderAlertPulse {
+      0%, 100% { box-shadow: inset 0 0 0 3px var(--primary), 0 0 18px var(--alert-glow, var(--primary)); }
+      50% { box-shadow: inset 0 0 0 6px var(--primary), 0 0 36px var(--alert-glow, var(--primary)); }
+    }
+    .alarm-loop-active {
+      animation: borderAlertPulse 0.9s ease-in-out infinite;
+    }
   </style>
   <meta name="theme-color" content="#0f0f10" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -176,22 +191,6 @@
         </button>
 
         <button
-          id="btn-header-theme"
-          type="button"
-          class="w-10 h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
-          aria-label="Personalizar cores, som e alertas"
-          title="Personalizar (Temas, Som & Alertas)"
-        >
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
-            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
-            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
-            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
-            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
-          </svg>
-        </button>
-
-        <button
           id="btn-header-share"
           type="button"
           class="hidden h-10 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
@@ -206,6 +205,9 @@
         </button>
       </div>
     </header>
+
+    <!-- Continuous Loop Alarm Banner (Dismissed only by user action) -->
+    <div id="alarm-loop-banner" class="hidden sticky top-[62px] z-30 mx-3.5 mt-2" role="alert" aria-live="assertive"></div>
 
     <!-- Main Scrollable Content -->
     <main id="main-content" class="flex-1 px-3.5 pt-4 safe-pb-main space-y-4">
@@ -650,10 +652,33 @@
           clockSeconds: 0,
           clockRunning: false,
           finishedToday: false,
+          lockedWorkouts: {},
           standaloneCardio: createDefaultCardioState(),
           workoutCardio: createDefaultCardioState(),
           workouts: workoutsMap
         };
+      }
+
+      function isWorkoutLockedToday(log, wid) {
+        return Boolean(log && log.lockedWorkouts && wid && log.lockedWorkouts[wid] === getTodayIso());
+      }
+
+      function markExerciseAbandonedIfEmpty(ex) {
+        if (ex && Array.isArray(ex.sets) && !ex.sets.some((s) => s.done)) {
+          ex.abandoned = true;
+          return true;
+        }
+        return false;
+      }
+
+      function getNextWorkoutIdInSequence(currentWid) {
+        const block2Order = ['TR-06', 'TR-07', 'TR-08', 'TR-09'];
+        const block1Order = ['TR-01', 'TR-02', 'TR-03', 'TR-04', 'TR-05'];
+        const i2 = block2Order.indexOf(currentWid);
+        if (i2 >= 0) return block2Order[(i2 + 1) % block2Order.length];
+        const i1 = block1Order.indexOf(currentWid);
+        if (i1 >= 0) return block1Order[(i1 + 1) % block1Order.length];
+        return 'TR-06';
       }
 
       const state = {
@@ -680,7 +705,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.5.0-personalizar',
+          version: 'v1.6.0-unificado',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -759,6 +784,14 @@
             hiitPhaseRemainingSec: 40,
             hiitPhaseTotalSec: 40
           }
+        },
+        alertLoop: {
+          active: false,
+          type: '',
+          badge: '',
+          subtitle: '',
+          tickCount: 0,
+          lastPulseAt: 0
         },
         adminSettings: {
           liveGroupsEnabled: true,
@@ -1030,14 +1063,16 @@
           const setsRaw = Array.isArray(exObj.sets) ? exObj.sets : [];
           const sets = setsRaw.map((s, idx) => normalizeSnapshotSet(s, idx));
           const valSet = sets.find((s) => s.phase === 'VAL') || sets[sets.length - 1];
+          const status = (exObj.status === 'abandoned' || sets.length === 0) ? 'abandoned' : 'completed';
           return {
             name: (typeof exObj.name === 'string' && exObj.name.trim()) ? exObj.name.trim() : 'Exercício não informado',
             muscle: (typeof exObj.muscle === 'string' && exObj.muscle.trim()) ? exObj.muscle.trim() : '',
             repRange: (typeof exObj.repRange === 'string' && exObj.repRange.trim()) ? exObj.repRange.trim() : (valSet ? valSet.repRange : '6-8'),
+            status,
             sets
           };
         });
-
+        const abandonedCount = exercisesSnapshot.filter((e) => e.status === 'abandoned').length;
         const allSets = exercisesSnapshot.flatMap((e) => e.sets);
         const repEval = evaluateSetListReps(allSets, true);
         const computedVol = allSets.reduce((acc, s) => acc + (s.weight * s.reps), 0);
@@ -1077,6 +1112,7 @@
           volumeKg,
           plannedSetsTotal: finalPlannedSets,
           completedSetsTotal: finalCompletedSets,
+          abandonedCount: workoutId === 'CARDIO' ? 0 : abandonedCount,
           plannedTargetRepsTotal: workoutId === 'CARDIO' ? 0 : plannedTargetRepsTotal,
           targetRepsTotal: workoutId === 'CARDIO' ? 0 : targetRepsTotal,
           actualRepsTotal: workoutId === 'CARDIO' ? 0 : actualRepsTotal,
@@ -1243,6 +1279,7 @@
           selectedExerciseIdx: myLog.selectedExerciseIdx,
           clockSeconds: myLog.clockSeconds,
           finishedToday: Boolean(myLog.finishedToday),
+          lockedWorkouts: (myLog.lockedWorkouts && typeof myLog.lockedWorkouts === 'object') ? myLog.lockedWorkouts : {},
           standaloneCardio: normalizeCardioState(myLog.standaloneCardio),
           workoutCardio: normalizeCardioState(myLog.workoutCardio),
           customExercises: (myLog.workouts && myLog.workouts.CUSTOM && Array.isArray(myLog.workouts.CUSTOM.exercises)) ? myLog.workouts.CUSTOM.exercises : [],
@@ -1562,7 +1599,7 @@
           myLog.activeWorkoutId = cloudSess.activeWorkoutId || myLog.activeWorkoutId;
           myLog.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(cloudSess.selectedExerciseIdx, 0)));
           myLog.clockSeconds = Math.max(0, Math.round(toFiniteNumber(cloudSess.clockSeconds, 0)));
-          myLog.finishedToday = Boolean(cloudSess.finishedToday);
+          myLog.lockedWorkouts = (cloudSess.lockedWorkouts && typeof cloudSess.lockedWorkouts === 'object') ? cloudSess.lockedWorkouts : (myLog.lockedWorkouts || {});
           if (cloudSess.standaloneCardio) myLog.standaloneCardio = normalizeCardioState(cloudSess.standaloneCardio);
           if (cloudSess.workoutCardio) myLog.workoutCardio = normalizeCardioState(cloudSess.workoutCardio);
           Object.keys(cloudSess.workouts).forEach((wid) => {
@@ -1570,6 +1607,7 @@
               myLog.workouts[wid] = cloudSess.workouts[wid];
             }
           });
+          myLog.finishedToday = Boolean(cloudSess.finishedToday) || isWorkoutLockedToday(myLog, myLog.activeWorkoutId);
           syncHomeWithWorkout(myLog.activeWorkoutId);
           safeWriteStorage(STORAGE_KEYS.activeSession, stripUndefined(cloudSess));
         }
@@ -1984,7 +2022,7 @@
             state.userLogs.me.activeWorkoutId = savedSession.activeWorkoutId || state.userLogs.me.activeWorkoutId;
             state.userLogs.me.selectedExerciseIdx = Math.max(0, Math.round(toFiniteNumber(savedSession.selectedExerciseIdx, 0)));
             state.userLogs.me.clockSeconds = Math.max(0, Math.round(toFiniteNumber(savedSession.clockSeconds, 0)));
-            state.userLogs.me.finishedToday = Boolean(savedSession.finishedToday);
+            state.userLogs.me.lockedWorkouts = (savedSession.lockedWorkouts && typeof savedSession.lockedWorkouts === 'object') ? savedSession.lockedWorkouts : {};
             if (savedSession.standaloneCardio) state.userLogs.me.standaloneCardio = normalizeCardioState(savedSession.standaloneCardio);
             if (savedSession.workoutCardio) state.userLogs.me.workoutCardio = normalizeCardioState(savedSession.workoutCardio);
             Object.keys(savedSession.workouts).forEach((wid) => {
@@ -1992,7 +2030,18 @@
                 state.userLogs.me.workouts[wid] = savedSession.workouts[wid];
               }
             });
+            state.userLogs.me.finishedToday = Boolean(savedSession.finishedToday) || isWorkoutLockedToday(state.userLogs.me, state.userLogs.me.activeWorkoutId);
           }
+        }
+        if (state.userLogs.me) {
+          const tIso = getTodayIso();
+          if (!state.userLogs.me.lockedWorkouts) state.userLogs.me.lockedWorkouts = {};
+          state.historyEntries.forEach((h) => {
+            if (h && h.userId === 'me' && h.date === tIso && h.workoutId) {
+              state.userLogs.me.lockedWorkouts[h.workoutId] = tIso;
+            }
+          });
+          state.userLogs.me.finishedToday = isWorkoutLockedToday(state.userLogs.me, state.userLogs.me.activeWorkoutId);
         }
       }
 
@@ -2126,7 +2175,7 @@
         let maxValScore = 0;
         matching.forEach((h) => {
           const exSnap = (h.exercisesSnapshot || []).find((e) => String(e.name || '').trim().toLowerCase() === target);
-          if (!exSnap || !Array.isArray(exSnap.sets)) return;
+          if (!exSnap || exSnap.status === 'abandoned' || !Array.isArray(exSnap.sets) || exSnap.sets.length === 0) return;
           if (lastSets.length === 0) lastSets = exSnap.sets;
           exSnap.sets.forEach((s) => {
             if (s.phase === 'VAL' && toFiniteNumber(s.weight, 0) > 0) {
@@ -2418,11 +2467,21 @@
         const intensity = VISUAL_INTENSITY_META[state.alertPrefs.visualIntensity] || VISUAL_INTENSITY_META.standard;
         const badgeText = cfg.badge ? String(cfg.badge) : 'AUTOMATE GYM';
         if (logoExplodeTimer) clearTimeout(logoExplodeTimer);
+        const particleAngles = [0, 45, 90, 135, 180, 225, 270, 315];
+        const particlesHtml = particleAngles.map((deg, idx) => {
+          const rad = (deg * Math.PI) / 180;
+          const dist = idx % 2 === 0 ? 84 : 64;
+          const px = Math.round(Math.cos(rad) * dist);
+          const py = Math.round(Math.sin(rad) * dist);
+          const color = idx % 2 === 0 ? pair[2] : pair[0];
+          return `<span class="absolute w-3 h-3 rounded-full animate-particle-burst" style="--px:${px}px; --py:${py}px; background-color:${color}; box-shadow:0 0 12px var(--alert-glow);"></span>`;
+        }).join('');
         overlay.classList.remove('hidden');
         overlay.innerHTML = `
           <div class="relative flex flex-col items-center justify-center pointer-events-none select-none">
             <div class="absolute w-40 h-40 rounded-full animate-ring-explode" style="border: 4px solid ${pair[2]}; box-shadow: 0 0 38px var(--alert-glow);"></div>
             <div class="absolute w-28 h-28 rounded-full animate-ring-explode" style="border: 2px solid ${pair[0]}; animation-delay: 80ms;"></div>
+            ${particlesHtml}
             <div class="animate-logo-explode rounded-3xl px-5 py-4 border-2 flex flex-col items-center gap-1.5 shadow-2xl" style="background-color: var(--bg-surface); border-color: var(--accent-color); box-shadow: 0 0 ${Math.round(36 * intensity.opacity)}px var(--alert-glow);">
               <div class="w-24 h-14 rounded-2xl bg-[#110e10] border border-[var(--accent-color)] flex items-center justify-center">
                 ${getTechBarbellSvg('w-20 h-12')}
@@ -2481,9 +2540,9 @@
 
       function triggerWorkoutAlert(opts) {
         const cfg = opts || {};
-        const isStrong = Boolean(cfg.isPR || cfg.type === 'rest_end' || cfg.type === 'cardio_done' || cfg.type === 'cardio_interval');
+        const isStrong = Boolean(cfg.isPR || cfg.type === 'rest_end' || cfg.type === 'cardio_done' || cfg.type === 'cardio_interval' || cfg.type === 'alarm_loop');
         playAlertTone(cfg.soundTone, cfg.soundVolume);
-        triggerHaptic(cfg.hapticPattern || (isStrong ? [75, 45, 75] : 28));
+        triggerHaptic(cfg.hapticPattern || (isStrong ? [95, 45, 95] : 28));
         triggerLogoExplosion({ badge: cfg.badge || (cfg.isPR ? 'NOVO PR!' : 'AUTOMATE GYM'), force: cfg.force });
         triggerScreenOrTorchFlash({ force: cfg.force, tryTorch: cfg.tryTorch !== false });
         state.lastAlertMeta = {
@@ -2492,6 +2551,101 @@
           tone: state.alertPrefs.soundTone,
           intensity: state.alertPrefs.visualIntensity
         };
+      }
+
+      function bindAlarmBannerControls() {
+        const stopBtn = document.getElementById('btn-alarm-stop');
+        if (stopBtn) stopBtn.onclick = () => {
+          stopContinuousAlertLoop('stop_button');
+          render();
+          showToast('Alerta interrompido.');
+        };
+        const dismissBtn = document.getElementById('btn-alarm-dismiss');
+        if (dismissBtn) dismissBtn.onclick = () => {
+          stopContinuousAlertLoop('dismiss_button');
+          render();
+          showToast('Alerta dispensado.');
+        };
+      }
+
+      function renderAlarmBanner() {
+        const banner = document.getElementById('alarm-loop-banner');
+        if (!banner) return;
+        if (!state.alertLoop || !state.alertLoop.active) {
+          banner.classList.add('hidden');
+          banner.innerHTML = '';
+          if (appShell && appShell.classList) appShell.classList.remove('alarm-loop-active');
+          return;
+        }
+        if (appShell && appShell.classList) appShell.classList.add('alarm-loop-active');
+        banner.classList.remove('hidden');
+        banner.innerHTML = `
+          <div class="rounded-2xl border-2 p-3 shadow-2xl space-y-2 animate-pop" style="background-color: var(--bg-surface); border-color: var(--accent-color); box-shadow: 0 0 28px var(--alert-glow);">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-3 h-3 rounded-full bg-[var(--primary)] circuit-pulse shrink-0"></span>
+                <div class="min-w-0">
+                  <p class="text-xs font-black text-[var(--foreground)] uppercase tracking-wide truncate">${escapeHtml(state.alertLoop.badge || 'ALERTA ATIVO')}</p>
+                  <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(state.alertLoop.subtitle || 'Toque para interromper o alerta contínuo')}</p>
+                </div>
+              </div>
+              <span class="text-xs font-bold px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">LOOP</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-alarm-stop" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Parar Alerta</button>
+              <button id="btn-alarm-dismiss" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Dispensar</button>
+            </div>
+          </div>
+        `;
+        bindAlarmBannerControls();
+      }
+
+      function fireAlarmLoopPulse() {
+        if (!state.alertLoop || !state.alertLoop.active) return false;
+        state.alertLoop.tickCount = (state.alertLoop.tickCount || 0) + 1;
+        state.alertLoop.lastPulseAt = Date.now();
+        triggerWorkoutAlert({
+          type: 'alarm_loop',
+          badge: state.alertLoop.badge || 'TEMPO ESGOTADO!',
+          hapticPattern: [120, 55, 120]
+        });
+        renderAlarmBanner();
+        return true;
+      }
+
+      function startContinuousAlertLoop(opts) {
+        const cfg = opts || {};
+        state.alertLoop = {
+          active: true,
+          type: cfg.type || 'rest_end',
+          badge: cfg.badge || 'DESCANSO CONCLUÍDO!',
+          subtitle: cfg.subtitle || 'Toque em Parar Alerta, Dispensar ou inicie a próxima série.',
+          tickCount: 0,
+          lastPulseAt: Date.now()
+        };
+        renderAlarmBanner();
+        fireAlarmLoopPulse();
+      }
+
+      function stopContinuousAlertLoop(reason) {
+        if (!state.alertLoop) return;
+        const wasActive = Boolean(state.alertLoop.active);
+        state.alertLoop.active = false;
+        state.alertLoop.stoppedReason = reason || 'user_action';
+        if (appShell && appShell.classList) appShell.classList.remove('alarm-loop-active');
+        const banner = document.getElementById('alarm-loop-banner');
+        if (banner) {
+          banner.classList.add('hidden');
+          banner.innerHTML = '';
+        }
+        if (wasActive) {
+          if (logoExplodeTimer) { clearTimeout(logoExplodeTimer); logoExplodeTimer = null; }
+          if (screenFlashTimer) { clearTimeout(screenFlashTimer); screenFlashTimer = null; }
+          const logoOv = document.getElementById('logo-explosion-overlay');
+          if (logoOv) { logoOv.classList.add('hidden'); logoOv.innerHTML = ''; }
+          const flashOv = document.getElementById('screen-flash-overlay');
+          if (flashOv) { flashOv.classList.add('hidden'); flashOv.classList.remove('animate-screen-flash'); }
+        }
       }
 
       function updateGlobalRestDock() {
@@ -2582,7 +2736,11 @@
             if (!isStandalone) cBucket.enabledInWorkout = true;
             saveActiveSession();
             broadcastBetaSync('cardio_done');
-            triggerWorkoutAlert({ type: 'cardio_done', badge: 'HIIT CONCLUÍDO!' });
+            startContinuousAlertLoop({
+              type: 'cardio_done',
+              badge: 'HIIT CONCLUÍDO!',
+              subtitle: 'Todos os tiros finalizados! Toque em Parar Alerta ou Dispensar.'
+            });
             showToast('✓ Cardio HIIT concluído! Todos os tiros finalizados.');
             return 'done';
           }
@@ -2627,7 +2785,11 @@
               if (!isStandalone) cBucket.enabledInWorkout = true;
               saveActiveSession();
               broadcastBetaSync('cardio_done');
-              triggerWorkoutAlert({ type: 'cardio_done', badge: 'CARDIO CONCLUÍDO!' });
+              startContinuousAlertLoop({
+                type: 'cardio_done',
+                badge: 'CARDIO CONCLUÍDO!',
+                subtitle: `${cfg.minutes} min concluídos! Toque para parar o alerta.`
+              });
               showToast(`✓ Timer de Cardio concluído (${cfg.minutes} min)!`);
               shouldRender = true;
             }
@@ -2655,7 +2817,7 @@
       setInterval(() => {
         const uid = getEffectiveUserId();
         const log = getUserLog(uid);
-        if (log.clockRunning && !log.finishedToday) {
+        if (log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId)) {
           log.clockSeconds += 1;
           const clockEl = document.getElementById('session-clock');
           if (clockEl) clockEl.textContent = formatTime(log.clockSeconds);
@@ -2673,19 +2835,26 @@
             if (grc) grc.textContent = formatTime(state.restTimer.seconds);
             if (grb) grb.style.width = pctStr;
           } else {
+            const endedLabel = state.restTimer.modeLabel || 'Descanso';
             state.restTimer.active = false;
             state.restTimer.paused = false;
-            triggerWorkoutAlert({
+            startContinuousAlertLoop({
               type: 'rest_end',
-              badge: 'PRÓXIMA SÉRIE!',
-              hapticPattern: [70, 50, 70]
+              badge: `${endedLabel} Zerou!`,
+              subtitle: 'Toque em Parar Alerta, Dispensar ou conclua a próxima série.'
             });
-            showToast('Descanso concluído! Hora da próxima série.');
+            showToast('Descanso concluído! Alerta contínuo ativo até sua ação.');
             updateGlobalRestDock();
             if (state.activeTab === 'treinar') render();
           }
         }
         tickCardioTimers(log);
+        if (state.alertLoop && state.alertLoop.active) {
+          state.alertLoop._secMod = ((state.alertLoop._secMod || 0) + 1) % 2;
+          if (state.alertLoop._secMod === 0) {
+            fireAlarmLoopPulse();
+          }
+        }
       }, 1000);
 
       // -------------------- PAINEL DE CARDIO COMPARTILHADO (DIA SÓ DE CARDIO OU DENTRO DE UM TREINO) --------------------
@@ -2693,7 +2862,8 @@
         return (h && h.cardio && h.cardio.done) ? Math.max(0, Math.round(toFiniteNumber(h.cardio.minutes, 0))) : 0;
       }
 
-      function renderCardioPanelHtml(log, isStandalone) {
+      function renderCardioPanelHtml(log, isStandalone, isLocked) {
+        const locked = isLocked !== undefined ? Boolean(isLocked) : isWorkoutLockedToday(log, isStandalone ? 'CARDIO' : log.activeWorkoutId);
         const bucketKey = isStandalone ? 'standalone' : 'workout';
         const cardio = normalizeCardioState(getCardioBucket(log, isStandalone));
         const machineLabel = getCardioMachineLabel(cardio.machine, cardio.customMachine);
@@ -2707,7 +2877,7 @@
                 <p class="text-xs font-bold text-[var(--foreground)]">Cardio no Treino (Opcional)</p>
                 <p class="text-xs text-[var(--muted-foreground)]">Inclua esteira, caminhada livre, elíptico e o tempo total neste dia.</p>
               </div>
-              <button data-cardio-enable="1" type="button" class="shrink-0 h-11 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">+ Incluir Cardio</button>
+              <button data-cardio-enable="1" type="button" ${locked ? 'disabled' : ''} class="shrink-0 h-11 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer disabled:opacity-45">+ Incluir Cardio</button>
             </section>
           `;
         }
@@ -2715,7 +2885,7 @@
         const machinePills = CARDIO_MACHINES.map((m) => {
           const active = cardio.machine === m.id;
           return `
-            <button data-cardio-machine="${m.id}" type="button" class="h-9 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+            <button data-cardio-machine="${m.id}" type="button" ${locked ? 'disabled' : ''} class="h-9 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
               active
                 ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'
                 : 'bg-[var(--content)] border-[var(--border)] text-[var(--foreground)]'
@@ -2724,7 +2894,7 @@
         }).join('');
 
         const presetMins = [15, 20, 30, 45, 60].map((m) => `
-          <button data-cardio-set-min="${m}" type="button" class="h-8 px-2.5 rounded-lg text-xs font-bold tabular-nums border cursor-pointer ${
+          <button data-cardio-set-min="${m}" type="button" ${locked ? 'disabled' : ''} class="h-8 px-2.5 rounded-lg text-xs font-bold tabular-nums border cursor-pointer disabled:opacity-50 ${
             cardio.minutes === m
               ? 'soft-primary-bg text-[var(--primary)] soft-primary-border'
               : 'bg-[var(--content)] border-[var(--border)] text-[var(--muted-foreground)]'
@@ -2749,14 +2919,14 @@
                 </span>
                 <h3 class="text-sm font-bold text-[var(--foreground)]">${cardio.done ? `✓ ${escapeHtml(machineLabel)} • ${cardio.minutes} min` : 'Configurar Cardio'}</h3>
               </div>
-              ${!isStandalone ? '<button data-cardio-enable="0" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--error)] cursor-pointer">Remover</button>' : ''}
+              ${!isStandalone && !locked ? '<button data-cardio-enable="0" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--error)] cursor-pointer">Remover</button>' : ''}
             </div>
 
             <div class="space-y-1.5">
               <span class="block text-xs font-semibold text-[var(--muted-foreground)]">Máquina / Modalidade de Cardio</span>
               <div class="flex flex-wrap gap-1.5">${machinePills}</div>
               ${cardio.machine === 'outro' ? `
-                <input data-cardio-custom-input type="text" value="${escapeHtml(cardio.customMachine)}" placeholder="Qual equipamento/atividade? (ex.: Spinning, Corrida)" class="w-full h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] mt-1.5" />
+                <input data-cardio-custom-input type="text" ${locked ? 'disabled' : ''} value="${escapeHtml(cardio.customMachine)}" placeholder="Qual equipamento/atividade? (ex.: Spinning, Corrida)" class="w-full h-10 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-semibold text-[var(--foreground)] mt-1.5 disabled:opacity-60" />
               ` : ''}
             </div>
 
@@ -2766,12 +2936,12 @@
                 <span class="text-xs font-bold text-[var(--primary)] tabular-nums">${formatTime(cardio.minutes * 60)}</span>
               </div>
               <div class="flex items-center gap-2">
-                <button data-cardio-delta="-5" type="button" class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">−5m</button>
+                <button data-cardio-delta="-5" type="button" ${locked ? 'disabled' : ''} class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-45">−5m</button>
                 <div class="flex-1 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-center gap-1 px-2">
-                  <input id="cardio-min-input" data-cardio-min-input type="number" inputmode="numeric" min="1" max="360" value="${cardio.minutes}" class="w-16 bg-transparent text-center text-base font-bold tabular-nums text-[var(--foreground)] outline-none" />
+                  <input id="cardio-min-input" data-cardio-min-input type="number" inputmode="numeric" min="1" max="360" ${locked ? 'disabled' : ''} value="${cardio.minutes}" class="w-16 bg-transparent text-center text-base font-bold tabular-nums text-[var(--foreground)] outline-none disabled:opacity-60" />
                   <span class="text-xs font-semibold text-[var(--muted-foreground)]">min</span>
                 </div>
-                <button data-cardio-delta="5" type="button" class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">+5m</button>
+                <button data-cardio-delta="5" type="button" ${locked ? 'disabled' : ''} class="w-12 h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-45">+5m</button>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">${presetMins}</div>
             </div>
@@ -2781,8 +2951,8 @@
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <span class="text-xs font-bold text-[var(--foreground)]">Timer de Cardio</span>
                 <div class="grid grid-cols-2 gap-1 bg-[var(--card)] p-0.5 rounded-lg border border-[var(--card-border)]">
-                  <button data-cardio-timer-mode="continuous" type="button" class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer ${!isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">Contínuo</button>
-                  <button data-cardio-timer-mode="hiit" type="button" class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer ${isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">HIIT / Tiros</button>
+                  <button data-cardio-timer-mode="continuous" type="button" ${locked ? 'disabled' : ''} class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer disabled:opacity-50 ${!isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">Contínuo</button>
+                  <button data-cardio-timer-mode="hiit" type="button" ${locked ? 'disabled' : ''} class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer disabled:opacity-50 ${isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">HIIT / Tiros</button>
                 </div>
               </div>
 
@@ -2791,25 +2961,25 @@
                   <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
                     <span class="block text-xs text-[var(--muted-foreground)]">Tiro</span>
                     <div class="flex items-center justify-between gap-1">
-                      <button data-cardio-hiit-adj="work:-5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <button data-cardio-hiit-adj="work:-5" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">−</button>
                       <span class="text-xs font-bold tabular-nums">${cardio.hiitWorkSec}s</span>
-                      <button data-cardio-hiit-adj="work:5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                      <button data-cardio-hiit-adj="work:5" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">+</button>
                     </div>
                   </div>
                   <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
                     <span class="block text-xs text-[var(--muted-foreground)]">Descanso</span>
                     <div class="flex items-center justify-between gap-1">
-                      <button data-cardio-hiit-adj="rest:-5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <button data-cardio-hiit-adj="rest:-5" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">−</button>
                       <span class="text-xs font-bold tabular-nums">${cardio.hiitRestSec}s</span>
-                      <button data-cardio-hiit-adj="rest:5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                      <button data-cardio-hiit-adj="rest:5" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">+</button>
                     </div>
                   </div>
                   <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
                     <span class="block text-xs text-[var(--muted-foreground)]">Tiros</span>
                     <div class="flex items-center justify-between gap-1">
-                      <button data-cardio-hiit-adj="rounds:-1" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <button data-cardio-hiit-adj="rounds:-1" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">−</button>
                       <span class="text-xs font-bold tabular-nums">${cardio.hiitRounds}x</span>
-                      <button data-cardio-hiit-adj="rounds:1" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                      <button data-cardio-hiit-adj="rounds:1" type="button" ${locked ? 'disabled' : ''} class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer disabled:opacity-45">+</button>
                     </div>
                   </div>
                 </div>
@@ -2829,22 +2999,22 @@
               </div>
 
               <div class="grid ${isHiit ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5">
-                <button data-cardio-timer-toggle="${bucketKey}" type="button" class="h-11 rounded-xl ${timerState.running ? 'soft-warning-bg text-[var(--warning)] border soft-warning-border' : 'bg-[var(--primary)] text-[var(--primary-foreground)]'} text-xs font-bold cursor-pointer">
+                <button data-cardio-timer-toggle="${bucketKey}" type="button" ${locked ? 'disabled' : ''} class="h-11 rounded-xl ${timerState.running ? 'soft-warning-bg text-[var(--warning)] border soft-warning-border' : 'bg-[var(--primary)] text-[var(--primary-foreground)]'} text-xs font-bold cursor-pointer disabled:opacity-45">
                   ${timerState.running ? '⏸ Pausar' : '▶ Iniciar'}
                 </button>
                 ${isHiit ? `
-                  <button data-cardio-timer-next="${bucketKey}" type="button" class="h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
+                  <button data-cardio-timer-next="${bucketKey}" type="button" ${locked ? 'disabled' : ''} class="h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-45">
                     ⏭ Próx. Tiro
                   </button>
                 ` : ''}
-                <button data-cardio-timer-reset="${bucketKey}" type="button" class="h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--muted-foreground)] cursor-pointer">
+                <button data-cardio-timer-reset="${bucketKey}" type="button" ${locked ? 'disabled' : ''} class="h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--muted-foreground)] cursor-pointer disabled:opacity-45">
                   ↺ Resetar
                 </button>
               </div>
               <p class="text-xs text-[var(--muted-foreground)]">Alertas sincronizados (Personalizar): ${escapeHtml(toneLabel)} • Logo${state.alertPrefs.logoExplosionEnabled ? ' ✓' : ' Off'} • LED/Flash${state.alertPrefs.ledFlashEnabled ? ' ✓' : ' Off'}</p>
             </div>
 
-            <button data-cardio-toggle-done type="button" class="w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer ${
+            <button data-cardio-toggle-done type="button" ${locked ? 'disabled' : ''} class="w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer disabled:opacity-50 ${
               cardio.done
                 ? 'soft-success-bg text-[var(--success)] border-2 soft-success-border'
                 : 'bg-[var(--primary)] text-[var(--primary-foreground)]'
@@ -2853,8 +3023,8 @@
             </button>
 
             ${isStandalone ? `
-              <button data-cardio-save-history type="button" class="w-full h-11 rounded-xl ${cardio.done ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]'} text-xs font-bold cursor-pointer">
-                Finalizar & Salvar Cardio no Histórico ✓
+              <button data-cardio-save-history type="button" ${locked ? 'disabled' : ''} class="w-full h-11 rounded-xl ${cardio.done ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]'} text-xs font-bold cursor-pointer disabled:opacity-50">
+                ${locked ? 'Cardio Finalizado &amp; Bloqueado 🔒' : 'Finalizar & Salvar Cardio no Histórico ✓'}
               </button>
             ` : ''}
           </section>
@@ -2864,6 +3034,8 @@
       function bindCardioEvents(uid, isStandalone) {
         const log = getUserLog(uid);
         if (!log) return;
+        const locked = isWorkoutLockedToday(log, isStandalone ? 'CARDIO' : log.activeWorkoutId);
+        const warnLocked = () => showToast('🔒 Sessão já finalizada hoje. Edições bloqueadas.');
         const bucketKey = isStandalone ? 'standalone' : 'workout';
         const cObj = getCardioBucket(log, isStandalone);
         if (!state.cardioTimers[bucketKey]) resetCardioTimerForBucket(bucketKey, cObj);
@@ -2879,6 +3051,7 @@
 
         document.querySelectorAll('[data-cardio-enable]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             const enable = btn.dataset.cardioEnable === '1';
             cObj.enabledInWorkout = enable;
             if (!enable) {
@@ -2893,6 +3066,7 @@
 
         document.querySelectorAll('[data-cardio-machine]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             cObj.machine = btn.dataset.cardioMachine;
             if (!isStandalone) cObj.enabledInWorkout = true;
             saveActiveSession();
@@ -2903,15 +3077,17 @@
         const customInput = document.querySelector('[data-cardio-custom-input]');
         if (customInput) {
           customInput.oninput = (e) => {
+            if (locked) return;
             cObj.customMachine = String(e.target.value || '').slice(0, 40);
             saveActiveSession();
             syncLiveDoneButtonText();
           };
-          customInput.onchange = () => render();
+          customInput.onchange = () => { if (!locked) render(); };
         }
 
         document.querySelectorAll('[data-cardio-delta]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             cObj.minutes = Math.min(360, Math.max(1, Math.round(toFiniteNumber(cObj.minutes, 30)) + Number(btn.dataset.cardioDelta)));
             if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
             saveActiveSession();
@@ -2921,6 +3097,7 @@
 
         document.querySelectorAll('[data-cardio-set-min]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             cObj.minutes = Math.min(360, Math.max(1, Number(btn.dataset.cardioSetMin)));
             if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
             saveActiveSession();
@@ -2931,6 +3108,7 @@
         const minInput = document.querySelector('[data-cardio-min-input]');
         if (minInput) {
           minInput.oninput = (e) => {
+            if (locked) return;
             const parsed = parseInt(e.target.value, 10);
             if (Number.isFinite(parsed) && parsed >= 1) {
               cObj.minutes = Math.min(360, Math.max(1, parsed));
@@ -2940,6 +3118,7 @@
             }
           };
           minInput.onchange = (e) => {
+            if (locked) return;
             const parsed = parseInt(e.target.value, 10);
             cObj.minutes = Math.min(360, Math.max(1, Number.isFinite(parsed) ? parsed : 30));
             if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
@@ -2950,6 +3129,7 @@
 
         document.querySelectorAll('[data-cardio-timer-mode]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             cObj.timerMode = btn.dataset.cardioTimerMode === 'hiit' ? 'hiit' : 'continuous';
             if (!isStandalone) cObj.enabledInWorkout = true;
             resetCardioTimerForBucket(bucketKey, cObj);
@@ -2960,6 +3140,7 @@
 
         document.querySelectorAll('[data-cardio-hiit-adj]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
             const [field, rawDelta] = btn.dataset.cardioHiitAdj.split(':');
             const delta = Number(rawDelta);
             const norm = normalizeCardioState(cObj);
@@ -2974,6 +3155,8 @@
 
         document.querySelectorAll('[data-cardio-timer-toggle]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
+            stopContinuousAlertLoop('cardio_timer_toggle');
             const bKey = btn.dataset.cardioTimerToggle;
             const t = state.cardioTimers[bKey];
             if (!t) return;
@@ -2991,6 +3174,8 @@
 
         document.querySelectorAll('[data-cardio-timer-next]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
+            stopContinuousAlertLoop('cardio_timer_next');
             const bKey = btn.dataset.cardioTimerNext;
             advanceHiitTimerPhase(bKey, log);
             saveActiveSession();
@@ -3000,6 +3185,8 @@
 
         document.querySelectorAll('[data-cardio-timer-reset]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
+            stopContinuousAlertLoop('cardio_timer_reset');
             const bKey = btn.dataset.cardioTimerReset;
             resetCardioTimerForBucket(bKey, cObj);
             triggerHaptic(12);
@@ -3010,6 +3197,8 @@
 
         document.querySelectorAll('[data-cardio-toggle-done]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
+            stopContinuousAlertLoop('cardio_done_toggle');
             cObj.done = !cObj.done;
             if (!isStandalone) cObj.enabledInWorkout = true;
             if (cObj.done) {
@@ -3028,6 +3217,8 @@
 
         document.querySelectorAll('[data-cardio-save-history]').forEach((btn) => {
           btn.onclick = () => {
+            if (locked) return warnLocked();
+            stopContinuousAlertLoop('cardio_save');
             cObj.done = true;
             saveActiveSession();
             openFinishWorkoutSheet('CARDIO');
@@ -3605,6 +3796,20 @@
           </section>
         `;
 
+        const isLocked = isWorkoutLockedToday(log, workoutMeta.id);
+        const nextSeqWid = getNextWorkoutIdInSequence(workoutMeta.id);
+        const lockedBannerHtml = isLocked ? `
+          <section class="p-3.5 rounded-2xl soft-warning-bg border-2 soft-warning-border space-y-2">
+            <div class="space-y-0.5">
+              <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-[var(--card)] text-[var(--warning)] border soft-warning-border">🔒 Treino Finalizado &amp; Bloqueado</span>
+              <p class="text-xs font-semibold text-[var(--foreground)]">Esta sessão já foi concluída e salva hoje. Reabertura e edição estão bloqueadas.</p>
+            </div>
+            <button id="btn-locked-goto-next" type="button" class="w-full h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+              Ir para Próximo Treino (${escapeHtml(nextSeqWid)}) →
+            </button>
+          </section>
+        ` : '';
+
         if (log.activeWorkoutId === 'CARDIO') {
           const cObj = normalizeCardioState(log.standaloneCardio);
           const cLabel = getCardioMachineLabel(cObj.machine, cObj.customMachine);
@@ -3619,8 +3824,9 @@
               </div>
               ${masterUserSwitcher}
             </section>
+            ${lockedBannerHtml}
             ${workoutSwitcherSection}
-            ${renderCardioPanelHtml(log, true)}
+            ${renderCardioPanelHtml(log, true, isLocked)}
           `;
         }
 
@@ -3633,7 +3839,7 @@
               <button id="btn-treinar-edit-custom" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">+ Montar Treino Livre</button>
               <button data-select-workout="TR-06" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ou abrir Full Body 1 (TR-06)</button>
             </section>
-            ${renderCardioPanelHtml(log, false)}
+            ${renderCardioPanelHtml(log, false, isLocked)}
           `;
         }
 
@@ -3643,22 +3849,26 @@
         const firstPendingIdx = ex.sets.findIndex((s) => !s.done);
         const restInfo = getPrescribedRestInfo(ex);
         const exRest = getExerciseRestSummary(ex);
+        const exIsAbandoned = Boolean(ex.abandoned && ex.sets.every((s) => !s.done));
 
         const exChips = userWorkoutData.exercises.map((item, idx) => {
           const isSel = idx === exIdx;
           const doneC = item.sets.filter((s) => s.done).length;
           const complete = doneC === item.sets.length && item.sets.length > 0;
+          const itemAband = Boolean(item.abandoned && doneC === 0);
           return `
             <button data-select-ex="${idx}" type="button" class="shrink-0 h-10 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
               isSel
                 ? 'soft-primary-bg text-[var(--primary)] border soft-primary-border'
                 : complete
                   ? 'soft-success-bg text-[var(--success)] soft-success-border'
-                  : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'
+                  : itemAband
+                    ? 'soft-warning-bg text-[var(--warning)] soft-warning-border'
+                    : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'
             }">
               <span class="tabular-nums">${idx + 1}.</span>
               <span>${item.shortName}</span>
-              <span class="tabular-nums">${complete ? '✓' : doneC + '/' + item.sets.length}</span>
+              <span class="tabular-nums">${complete ? '✓' : (itemAband ? 'Aband.' : doneC + '/' + item.sets.length)}</span>
             </button>
           `;
         }).join('');
@@ -3683,7 +3893,7 @@
           <div class="p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2 animate-pop">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-bold text-[var(--foreground)]">Ajuste rápido neste exercício:</span>
-              ${exRest.isCustom ? '<button id="btn-reset-ex-rest" type="button" class="text-xs font-bold text-[var(--primary)] cursor-pointer">Resetar</button>' : ''}
+              ${exRest.isCustom && !isLocked ? '<button id="btn-reset-ex-rest" type="button" class="text-xs font-bold text-[var(--primary)] cursor-pointer">Resetar</button>' : ''}
             </div>
             <div class="grid grid-cols-3 gap-1.5">
               ${[
@@ -3695,8 +3905,8 @@
                   <span class="block text-xs text-[var(--muted-foreground)]">${item.label}</span>
                   <span class="block text-xs font-bold tabular-nums">${formatTime(item.sec)}</span>
                   <div class="grid grid-cols-2 gap-1">
-                    <button data-ex-rest-delta="${item.phase}:-15" type="button" class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">-15</button>
-                    <button data-ex-rest-delta="${item.phase}:15" type="button" class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer">+15</button>
+                    <button data-ex-rest-delta="${item.phase}:-15" type="button" ${isLocked ? 'disabled' : ''} class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">-15</button>
+                    <button data-ex-rest-delta="${item.phase}:15" type="button" ${isLocked ? 'disabled' : ''} class="h-9 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-50">+15</button>
                   </div>
                 </div>
               `).join('')}
@@ -3735,20 +3945,20 @@
                       ${(() => {
                         const prevHistSet = exHist.lastSets[sIdx];
                         if (prevHistSet && toFiniteNumber(prevHistSet.weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
+                          return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Ant: ${prevHistSet.weight}×${prevHistSet.reps} ↺</button>`;
                         }
                         if (sIdx > 0 && toFiniteNumber(ex.sets[sIdx - 1].weight, 0) > 0) {
-                          return `<button data-copy-prev="${sIdx}" type="button" class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer">Repetir #${sIdx} ↺</button>`;
+                          return `<button data-copy-prev="${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="min-h-[44px] px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] hover:border-[var(--primary)] tabular-nums cursor-pointer disabled:opacity-50">Repetir #${sIdx} ↺</button>`;
                         }
                         return '';
                       })()}
-                      ${isExtraSet ? `<button data-del-set="${sIdx}" type="button" class="w-9 h-9 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
+                      ${isExtraSet && !isLocked ? `<button data-del-set="${sIdx}" type="button" class="w-9 h-9 rounded-xl text-xs font-bold text-[var(--error)] flex items-center justify-center cursor-pointer" title="Remover série extra">✕</button>` : ''}
                     </div>
                   </div>
 
                   <div class="flex items-center gap-2">
                     <label class="text-xs font-semibold text-[var(--muted-foreground)] shrink-0" for="tech-${sIdx}">Técnica:</label>
-                    <select id="tech-${sIdx}" data-set-tech="${sIdx}" class="flex-1 h-11 px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+                    <select id="tech-${sIdx}" data-set-tech="${sIdx}" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 px-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer disabled:opacity-60">
                       <option value="none" ${set.technique === 'none' ? 'selected' : ''}>Nenhuma</option>
                       <option value="back_off" ${set.technique === 'back_off' ? 'selected' : ''}>Back off set${isLast && ex.lastTech === 'back_off' ? ' (Última)' : ''}</option>
                       <option value="rest_pause" ${set.technique === 'rest_pause' ? 'selected' : ''}>Rest pause${isLast && ex.lastTech === 'rest_pause' ? ' (Última)' : ''}</option>
@@ -3760,18 +3970,18 @@
                     <div class="space-y-1">
                       <span class="block text-xs text-[var(--muted-foreground)]">Carga (kg)</span>
                       <div class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-0.5">
-                        <button data-adj-weight="${sIdx}:-1" type="button" aria-label="Diminuir carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
-                        <button data-open-keypad="weight:${sIdx}" type="button" class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer">${set.weight}</button>
-                        <button data-adj-weight="${sIdx}:1" type="button" aria-label="Aumentar carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
+                        <button data-adj-weight="${sIdx}:-1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Diminuir carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">−</button>
+                        <button data-open-keypad="weight:${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer disabled:opacity-60">${set.weight}</button>
+                        <button data-adj-weight="${sIdx}:1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Aumentar carga" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">+</button>
                       </div>
                     </div>
 
                     <div class="space-y-1">
                       <span class="block text-xs text-[var(--muted-foreground)]">Reps (${set.repRange})</span>
                       <div class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between px-0.5">
-                        <button data-adj-reps="${sIdx}:-1" type="button" aria-label="Diminuir repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">−</button>
-                        <button data-open-keypad="reps:${sIdx}" type="button" class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer">${set.reps}</button>
-                        <button data-adj-reps="${sIdx}:1" type="button" aria-label="Aumentar repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer">+</button>
+                        <button data-adj-reps="${sIdx}:-1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Diminuir repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">−</button>
+                        <button data-open-keypad="reps:${sIdx}" type="button" ${isLocked ? 'disabled' : ''} class="flex-1 h-11 text-sm font-bold tabular-nums text-center cursor-pointer disabled:opacity-60">${set.reps}</button>
+                        <button data-adj-reps="${sIdx}:1" type="button" ${isLocked ? 'disabled' : ''} aria-label="Aumentar repetições" class="w-11 h-11 rounded-lg bg-[var(--content)] text-base font-bold flex items-center justify-center active:scale-95 cursor-pointer disabled:opacity-40">+</button>
                       </div>
                     </div>
                   </div>
@@ -3780,8 +3990,9 @@
                 <button
                   data-toggle-set="${sIdx}"
                   type="button"
+                  ${isLocked ? 'disabled' : ''}
                   aria-label="${set.done ? 'Desmarcar série' : 'Concluir série'}"
-                  class="w-12 min-h-[88px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer ${
+                  class="w-12 min-h-[88px] rounded-2xl flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all active:scale-95 cursor-pointer disabled:opacity-55 ${
                     set.done
                       ? 'soft-primary-bg text-[var(--primary)] border-2 border-[var(--primary)]'
                       : 'bg-[var(--card)] border-2 border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)]'
@@ -3823,10 +4034,10 @@
           <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] flex-wrap">
             <span class="text-xs text-[var(--muted-foreground)]">Descanso: <strong>${restInfo.label}</strong></span>
             <div class="flex items-center gap-1 flex-wrap">
-              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer">AQ ${formatTime(exRest.aqSec)}</button>
-              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" class="h-9 px-2.5 rounded-xl soft-chart2-bg text-[var(--chart-2)] text-xs font-bold tabular-nums cursor-pointer">REC ${formatTime(exRest.recSec)}</button>
-              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" class="h-9 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold tabular-nums cursor-pointer">VÁL ${formatTime(exRest.valSec)}</button>
-              <button data-start-rest="20:Rest pause:VAL" type="button" class="h-9 px-2.5 rounded-xl soft-warning-bg text-[var(--warning)] text-xs font-bold tabular-nums cursor-pointer">20s RP</button>
+              <button data-start-rest="${exRest.aqSec}:Descanso Aquec.:AQ" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">AQ ${formatTime(exRest.aqSec)}</button>
+              <button data-start-rest="${exRest.recSec}:Descanso Reconh.:REC" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-chart2-bg text-[var(--chart-2)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">REC ${formatTime(exRest.recSec)}</button>
+              <button data-start-rest="${exRest.valSec}:Descanso Válida:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">VÁL ${formatTime(exRest.valSec)}</button>
+              <button data-start-rest="20:Rest pause:VAL" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl soft-warning-bg text-[var(--warning)] text-xs font-bold tabular-nums cursor-pointer disabled:opacity-45">20s RP</button>
             </div>
           </div>
         `;
@@ -3835,8 +4046,8 @@
           <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-3 space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2">
-                <button id="btn-toggle-clock" type="button" class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums flex items-center gap-1.5 cursor-pointer">
-                  <span>${log.clockRunning ? '⏸' : '▶'}</span>
+                <button id="btn-toggle-clock" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold tabular-nums flex items-center gap-1.5 cursor-pointer disabled:opacity-60">
+                  <span>${isLocked ? '🔒' : (log.clockRunning ? '⏸' : '▶')}</span>
                   <span id="session-clock">${formatTime(log.clockSeconds)}</span>
                 </button>
                 <div>
@@ -3846,11 +4057,11 @@
               </div>
 
               ${workoutMeta.id !== 'CUSTOM' ? `
-                <button id="btn-open-version-editor" type="button" class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">
+                <button id="btn-open-version-editor" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
                   Editar / v${workoutMeta.version}
                 </button>
               ` : `
-                <button id="btn-treinar-edit-custom" type="button" class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">
+                <button id="btn-treinar-edit-custom" type="button" ${isLocked ? 'disabled' : ''} class="h-9 px-3 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer disabled:opacity-50">
                   Montar Personalizado
                 </button>
               `}
@@ -3858,6 +4069,7 @@
             ${masterUserSwitcher}
           </section>
 
+          ${lockedBannerHtml}
           ${workoutSwitcherSection}
           ${globalRestBanner}
 
@@ -3869,6 +4081,7 @@
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-xs font-bold text-[var(--primary)]">#${exIdx + 1} de ${userWorkoutData.exercises.length}</span>
                   <span class="text-xs text-[var(--muted-foreground)]">• ${ex.muscle}</span>
+                  ${exIsAbandoned ? '<span class="text-xs font-bold px-2 py-0.5 rounded soft-warning-bg text-[var(--warning)]">ABANDONADO</span>' : ''}
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
                   <h2 class="text-base font-bold text-[var(--foreground)] leading-snug">${escapeHtml(ex.name)}</h2>
@@ -3878,7 +4091,7 @@
                   ${ex.aq} aq (10-15) | ${ex.rec} rec (4-6) | ${ex.val} vál (${ex.valReps}) = <strong>${ex.sets.length} séries</strong>
                 </p>
               </div>
-              <button id="btn-replace-ex" type="button" class="shrink-0 h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer">Substituir</button>
+              <button id="btn-replace-ex" type="button" ${isLocked ? 'disabled' : ''} class="shrink-0 h-9 px-2.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--primary)] cursor-pointer disabled:opacity-45">Substituir</button>
             </div>
             ${getCircuitDividerSvg()}
 
@@ -3893,7 +4106,7 @@
                 <span class="text-xs text-[var(--muted-foreground)]">Passo:</span>
                 ${stepOptions}
               </div>
-              ${exHist.lastSets.length > 0 ? '<button id="btn-copy-all-prev" type="button" class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer">Copiar anterior</button>' : '<span class="text-xs text-[var(--muted-foreground)]">1º registro</span>'}
+              ${exHist.lastSets.length > 0 ? `<button id="btn-copy-all-prev" type="button" ${isLocked ? 'disabled' : ''} class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs font-semibold cursor-pointer disabled:opacity-45">Copiar anterior</button>` : '<span class="text-xs text-[var(--muted-foreground)]">1º registro</span>'}
             </div>
 
             ${ex.lastTech !== 'none' ? `
@@ -3905,15 +4118,15 @@
             <div class="space-y-2.5">${setsHtml}</div>
           </section>
 
-          ${renderCardioPanelHtml(log, false)}
+          ${renderCardioPanelHtml(log, false, isLocked)}
 
           <section class="sticky safe-bottom-dock z-20 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3 shadow-lg space-y-2.5">
             ${restDockSection}
             <div class="grid grid-cols-4 gap-1.5">
               <button id="btn-exit-workout" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--muted-foreground)] cursor-pointer">Sair</button>
-              <button id="btn-add-set" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">+ Série</button>
+              <button id="btn-add-set" type="button" ${isLocked ? 'disabled' : ''} class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer disabled:opacity-45">+ Série</button>
               <button id="btn-next-ex" type="button" class="h-11 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">Próximo →</button>
-              <button id="btn-finish-workout" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Finalizar ✓</button>
+              <button id="btn-finish-workout" type="button" ${isLocked ? 'disabled' : ''} class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer disabled:opacity-45">${isLocked ? 'Bloqueado 🔒' : 'Finalizar ✓'}</button>
             </div>
           </section>
         `;
@@ -4145,7 +4358,7 @@
         const resumoRows = [[
           'Data', 'Salvo em', 'Usuário', 'Treino ID', 'Treino', 'Versão',
           'Duração (min)', 'Volume Total (kg)', 'Séries Feitas', 'Séries Planejadas',
-          'Reps Reais', 'Meta Reps', 'Cardio Máquina', 'Cardio (min)', 'Observações'
+          'Abandonados', 'Reps Reais', 'Meta Reps', 'Cardio Máquina', 'Cardio (min)', 'Observações'
         ]];
         const seriesRows = [[
           'Data', 'Usuário', 'Treino ID', 'Treino', 'Versão', 'Exercício',
@@ -4165,6 +4378,7 @@
             h.workoutId === 'CARDIO' ? 0 : Number(h.volumeKg || 0),
             Number(h.completedSetsTotal || 0),
             Number(h.plannedSetsTotal || 0),
+            h.workoutId === 'CARDIO' ? 0 : Number(h.abandonedCount || 0),
             Number(h.actualRepsTotal || 0),
             Number(h.targetRepsTotal || 0),
             (h.cardio && h.cardio.done) ? (h.cardio.machineLabel || '') : '',
@@ -4173,6 +4387,26 @@
           ]);
 
           h.exercisesSnapshot.forEach((ex) => {
+            if (ex.status === 'abandoned' || ex.sets.length === 0) {
+              seriesRows.push([
+                h.date,
+                h.userName || 'Atleta',
+                h.workoutId,
+                h.workoutName,
+                'v' + h.version,
+                ex.name,
+                0,
+                'Abandonado',
+                'ABANDONADO',
+                0,
+                0,
+                0,
+                ex.repRange || '',
+                0,
+                0
+              ]);
+              return;
+            }
             ex.sets.forEach((s, idx) => {
               seriesRows.push([
                 h.date,
@@ -4216,8 +4450,8 @@
         });
 
         const sheets = [
-          { name: 'Resumo', rows: resumoRows, colWidths: [12, 16, 20, 10, 22, 8, 13, 16, 12, 15, 11, 11, 18, 12, 28] },
-          { name: 'Series_Detalhadas', rows: seriesRows, colWidths: [12, 20, 10, 22, 8, 28, 7, 11, 14, 11, 8, 12, 11, 11, 11] }
+          { name: 'Resumo', rows: resumoRows, colWidths: [12, 16, 20, 10, 22, 8, 13, 16, 12, 15, 12, 11, 11, 18, 12, 28] },
+          { name: 'Series_Detalhadas', rows: seriesRows, colWidths: [12, 20, 10, 22, 8, 28, 7, 12, 14, 11, 8, 12, 11, 11, 11] }
         ];
         return { binary: buildXlsxBinary(sheets), resumoCount: normalized.length, seriesCount: Math.max(0, seriesRows.length - 1), resumoRows, seriesRows };
       }
@@ -4350,6 +4584,16 @@
         const normalizedEntries = state.historyEntries.map((h) => normalizeSnapshotEntry(h));
         normalizedEntries.forEach((h) => {
           h.exercisesSnapshot.forEach((ex) => {
+            if (ex.status === 'abandoned' || ex.sets.length === 0) {
+              rows.push({
+                data: h.date, usuario: h.userName, treino_id: h.workoutId, treino: h.workoutName, versao: 'v' + h.version,
+                exercicio: ex.name, serie: 0, fase: 'Abandonado',
+                tecnica: 'ABANDONADO', carga_kg: 0, reps: 0,
+                meta_faixa: ex.repRange || '', meta_reps: 0, reps_reais: 0,
+                volume_kg: 0
+              });
+              return;
+            }
             ex.sets.forEach((s, idx) => {
               rows.push({
                 data: h.date, usuario: h.userName, treino_id: h.workoutId, treino: h.workoutName, versao: 'v' + h.version,
@@ -4378,7 +4622,7 @@
           const previewText = [
             `Planilha Excel (.xlsx) pronta para download ou Google Drive`,
             `• Aba 1 — Resumo: ${wb.resumoCount} sessão(ões)`,
-            `• Aba 2 — Series_Detalhadas: ${wb.seriesCount} registro(s) (força + cardio)`,
+            `• Aba 2 — Series_Detalhadas: ${wb.seriesCount} registro(s) (força, cardio e abandonados)`,
             `• Tamanho estimado: ${(wb.binary.length / 1024).toFixed(1)} KB`
           ].join('\n');
           return {
@@ -4408,8 +4652,9 @@
         }
         const summaryLines = normalizedEntries.map((h) => {
           const cTxt = (h.cardio && h.cardio.done) ? ` | Cardio: ${h.cardio.machineLabel} (${h.cardio.minutes} min)` : '';
+          const abTxt = (h.abandonedCount > 0) ? ` | Abandonados: ${h.abandonedCount}` : '';
           if (h.workoutId === 'CARDIO') return `• ${h.date} | CARDIO (${h.cardio ? h.cardio.machineLabel : h.workoutName}) | ${h.durationMin} min | ✓ Concluído`;
-          return `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min${cTxt}`;
+          return `• ${h.date} | ${h.workoutId} (${h.workoutName} v${h.version}) | ${formatNumber(h.volumeKg)} kg | Reps: ${h.actualRepsTotal}/${h.targetRepsTotal} | ${h.durationMin} min${cTxt}${abTxt}`;
         });
         return { format: 'text', mime: 'text/plain;charset=utf-8;', filename: 'automate_gym_relatorio.txt', text: `Automate Gym (by Automate Team) — Relatório Oficial\nSessões: ${normalizedEntries.length}\n\n` + summaryLines.join('\n'), isBinary: false };
       }
@@ -4764,6 +5009,14 @@
 
               const exercisesDetailHtml = entry.exercisesSnapshot.length > 0
                 ? entry.exercisesSnapshot.map((exSnap) => {
+                  if (exSnap.status === 'abandoned' || exSnap.sets.length === 0) {
+                    return `
+                      <div class="p-2.5 rounded-xl bg-[var(--card)] border soft-warning-border flex items-center justify-between gap-2 flex-wrap">
+                        <p class="text-xs font-bold text-[var(--foreground)]">${escapeHtml(exSnap.name)}</p>
+                        <span class="text-xs font-bold px-2 py-0.5 rounded soft-warning-bg text-[var(--warning)]">ABANDONADO</span>
+                      </div>
+                    `;
+                  }
                   const exRep = evaluateSetListReps(exSnap.sets, true);
                   const exBadge = getRepAchievementMeta(exRep.status);
                   return `
@@ -5646,8 +5899,12 @@
             if (s.cardio && s.cardio.done) lines.push(`Cardio: ${s.cardio.machineLabel} (${s.cardio.minutes} min)`);
             if (s.notes) lines.push(`Obs.: ${s.notes}`);
             s.exercisesSnapshot.forEach((ex) => {
-              const setsStr = ex.sets.map((st, idx) => `#${idx + 1} ${st.weight}kg x ${st.reps}`).join(', ');
-              lines.push(`  • ${ex.name}: ${setsStr}`);
+              if (ex.status === 'abandoned' || ex.sets.length === 0) {
+                lines.push(`  • ${ex.name}: ABANDONADO (pulado / sem séries)`);
+              } else {
+                const setsStr = ex.sets.map((st, idx) => `#${idx + 1} ${st.weight}kg x ${st.reps}`).join(', ');
+                lines.push(`  • ${ex.name}: ${setsStr}`);
+              }
             });
             lines.push('');
           });
@@ -5724,7 +5981,12 @@
             ${s.notes ? `<p class="text-xs text-[var(--muted-foreground)]"><strong class="text-[var(--foreground)]">Obs.:</strong> ${escapeHtml(s.notes)}</p>` : ''}
             ${s.exercisesSnapshot.length > 0 ? `
               <div class="space-y-1 pt-1 border-t border-[var(--card-border)]">
-                ${s.exercisesSnapshot.map((ex) => `
+                ${s.exercisesSnapshot.map((ex) => (ex.status === 'abandoned' || ex.sets.length === 0) ? `
+                  <div class="text-xs flex items-center justify-between gap-2">
+                    <span class="font-bold text-[var(--foreground)]">${escapeHtml(ex.name)}</span>
+                    <span class="text-xs font-bold px-1.5 py-0.5 rounded soft-warning-bg text-[var(--warning)]">ABANDONADO</span>
+                  </div>
+                ` : `
                   <div class="text-xs">
                     <span class="font-bold text-[var(--foreground)]">${escapeHtml(ex.name)}:</span>
                     <span class="text-[var(--muted-foreground)] tabular-nums"> ${ex.sets.map((st, idx) => `#${idx + 1} ${st.weight}kg×${st.reps}`).join(' • ')}</span>
@@ -6586,14 +6848,16 @@
               </div>
             </div>
 
-            ${stats.doneSets === 0 ? `
-              <div class="p-3 rounded-2xl soft-warning-bg border soft-warning-border space-y-2">
-                <p class="text-xs font-semibold text-[var(--warning)]">Nenhuma série foi marcada como concluída ainda. Você pode salvar mesmo assim ou marcar todas as planejadas agora:</p>
-                <button id="btn-autofill-sets" type="button" class="w-full h-9 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
-                  Marcar todas as séries planejadas como concluídas
-                </button>
-              </div>
-            ` : ''}
+            ${(() => {
+              const abandonedEx = stats.isCardioWorkout ? [] : stats.userWorkoutData.exercises.filter((e) => !e.sets.some((s) => s.done));
+              if (abandonedEx.length === 0) return '';
+              return `
+                <div class="p-3 rounded-2xl soft-warning-bg border soft-warning-border space-y-1 text-left">
+                  <p class="text-xs font-bold text-[var(--warning)]">Exercícios Pulados / Sem Séries (${abandonedEx.length})</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">Serão registrados explicitamente como <strong>ABANDONADO</strong>: ${escapeHtml(abandonedEx.map((e) => e.shortName || e.name).join(', '))}</p>
+                </div>
+              `;
+            })()}
           `;
 
           openSheet(`
@@ -6613,7 +6877,7 @@
             </div>
 
             <button id="btn-commit-snapshot" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
-              Salvar Snapshot no Histórico
+              Salvar &amp; Bloquear Sessão no Histórico
             </button>
           `);
 
@@ -6638,7 +6902,7 @@
           const autofillBtn = document.getElementById('btn-autofill-sets');
           if (autofillBtn) {
             autofillBtn.addEventListener('click', () => {
-              stats.userWorkoutData.exercises.forEach((ex) => ex.sets.forEach((s) => { s.done = true; }));
+              stats.userWorkoutData.exercises.forEach((ex) => ex.sets.forEach((s) => { s.done = true; s.abandoned = false; }));
               render();
               drawConfirm();
               showToast('Séries marcadas como concluídas!');
@@ -6647,16 +6911,21 @@
 
           document.getElementById('btn-commit-snapshot').addEventListener('click', () => {
             try {
+              stopContinuousAlertLoop('finish_workout');
               const latestStats = computeUserStats(uid, widOverride);
               const latestMember = uid === 'me'
                 ? { id: 'me', name: getCurrentDisplayName() }
                 : (state.group.members.find((m) => m.id === uid) || { id: uid, name: getCurrentDisplayName() });
               const cardioBucket = getCardioBucket(latestStats.log, latestStats.isCardioWorkout);
+              if (!latestStats.log.lockedWorkouts || typeof latestStats.log.lockedWorkouts !== 'object') {
+                latestStats.log.lockedWorkouts = {};
+              }
+              latestStats.log.lockedWorkouts[latestStats.workoutMeta.id] = getTodayIso();
+              latestStats.log.clockRunning = false;
               if (latestStats.isCardioWorkout) {
                 cardioBucket.done = true;
               } else {
                 latestStats.log.finishedToday = true;
-                latestStats.log.clockRunning = false;
               }
               state.restTimer.active = false;
               state.restTimer.paused = false;
@@ -6671,7 +6940,7 @@
                 done: true
               } : null;
 
-              const completedExercises = latestStats.isCardioWorkout ? [] : latestStats.userWorkoutData.exercises.map((ex) => {
+              const recordedExercises = latestStats.isCardioWorkout ? [] : latestStats.userWorkoutData.exercises.map((ex) => {
                 const doneOnly = ex.sets
                   .map((s, idx) => ({ s, idx }))
                   .filter((item) => item.s && item.s.done)
@@ -6687,13 +6956,17 @@
                       reps: Math.max(1, Math.round(toFiniteNumber(s.reps, rng.target)))
                     };
                   });
+                const isAbandoned = doneOnly.length === 0;
+                if (isAbandoned) ex.abandoned = true;
+                else ex.abandoned = false;
                 return {
                   name: ex.name || 'Exercício',
                   muscle: ex.muscle || '',
                   repRange: ex.valReps || '6-8',
+                  status: isAbandoned ? 'abandoned' : 'completed',
                   sets: doneOnly
                 };
-              }).filter((e) => e.sets.length > 0);
+              });
 
               const baseStrengthMin = latestStats.isCardioWorkout ? 0 : Math.max(1, Math.round(toFiniteNumber(latestStats.log.clockSeconds, 60) / 60));
               const totalDurMin = Math.max(1, baseStrengthMin + (cardioPayload ? cardioPayload.minutes : 0));
@@ -6717,7 +6990,7 @@
                 cardio: cardioPayload,
                 savedAt: formatNowSavedAt(),
                 notes: (draftNotes || '').trim(),
-                exercisesSnapshot: completedExercises
+                exercisesSnapshot: recordedExercises
               };
 
               const snap = normalizeSnapshotEntry(rawSnap);
@@ -6752,12 +7025,14 @@
                   : (validatedSnap.setsBelow > 0 || validatedSnap.actualRepsTotal < validatedSnap.repMinTotal ? 'below'
                     : (validatedSnap.setsAbove > 0 || validatedSnap.actualRepsTotal > validatedSnap.targetRepsTotal ? 'above' : 'met'))
               );
+              const nextWid = getNextWorkoutIdInSequence(validatedSnap.workoutId);
+              const nextMeta = getWorkoutMeta(nextWid);
 
               openSheet(`
                 <div class="text-center space-y-2 pt-1">
                   <div class="w-12 h-12 mx-auto rounded-2xl soft-success-bg border soft-success-border text-[var(--success)] flex items-center justify-center text-xl font-bold">✓</div>
-                  <h2 class="text-base font-bold text-[var(--foreground)]">Snapshot Salvo e Validado!</h2>
-                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutId)} • ${escapeHtml(validatedSnap.workoutName)} gravado em ${escapeHtml(validatedSnap.date)}</p>
+                  <h2 class="text-base font-bold text-[var(--foreground)]">Sessão Finalizada &amp; Bloqueada!</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(validatedSnap.workoutId)} • ${escapeHtml(validatedSnap.workoutName)} gravado em ${escapeHtml(validatedSnap.date)} (bloqueado contra reabertura acidental)</p>
                 </div>
 
                 <div class="p-3.5 rounded-2xl bg-[var(--content)] border border-[var(--border)] space-y-2">
@@ -6787,6 +7062,9 @@
                         <p class="text-sm font-bold tabular-nums">${validatedSnap.durationMin} min</p>
                       </div>
                     </div>
+                    ${validatedSnap.abandonedCount > 0 ? `
+                      <p class="text-xs font-semibold text-[var(--warning)]">⚠ ${validatedSnap.abandonedCount} exercício(s) pulado(s) salvo(s) como ABANDONADO.</p>
+                    ` : ''}
                     ${validatedSnap.cardio ? `
                       <p class="text-xs font-semibold text-[var(--success)]">✓ Cardio incluído: ${escapeHtml(validatedSnap.cardio.machineLabel)} (${validatedSnap.cardio.minutes} min)</p>
                     ` : ''}
@@ -6801,7 +7079,10 @@
                 </div>
 
                 <div class="space-y-2">
-                  <button id="btn-snap-goto-history" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+                  <button id="btn-snap-start-next" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+                    Próximo na Sequência: ${escapeHtml(nextWid)} (${escapeHtml(nextMeta.name)}) →
+                  </button>
+                  <button id="btn-snap-goto-history" type="button" class="w-full h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
                     Ver Snapshot no Histórico →
                   </button>
                   <button id="btn-snap-goto-home" type="button" class="w-full h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
@@ -6810,6 +7091,20 @@
                 </div>
               `);
 
+              document.getElementById('btn-snap-start-next').addEventListener('click', () => {
+                closeSheet();
+                latestStats.log.activeWorkoutId = nextWid;
+                latestStats.log.activeBlock = nextWid === 'CARDIO' ? 'cardio' : (state.workouts[nextWid] ? state.workouts[nextWid].block : latestStats.log.activeBlock);
+                latestStats.log.selectedExerciseIdx = 0;
+                latestStats.log.clockSeconds = 0;
+                latestStats.log.clockRunning = false;
+                latestStats.log.finishedToday = isWorkoutLockedToday(latestStats.log, nextWid);
+                syncHomeWithWorkout(nextWid);
+                saveActiveSession();
+                state.activeTab = 'treinar';
+                render();
+                showToast(`Próximo treino preparado: ${nextWid} (${nextMeta.name})`);
+              });
               document.getElementById('btn-snap-goto-history').addEventListener('click', () => {
                 closeSheet();
                 state.activeTab = 'historico';
@@ -6823,7 +7118,7 @@
               });
 
               render();
-              showToast('✓ Snapshot salvo e validado no Histórico!');
+              showToast('✓ Sessão salva e bloqueada no Histórico!');
             } catch (err) {
               showToast('Não foi possível salvar o snapshot. Tente novamente.');
             }
@@ -7123,11 +7418,9 @@
       function bindEvents() {
         const accBtn = document.getElementById('btn-header-account');
         if (accBtn) accBtn.onclick = openAccountSheet;
-        document.getElementById('btn-header-share').onclick = openShareSheet;
-        document.getElementById('btn-header-theme').onclick = () => {
-          state.activeTab = 'personalizar';
-          render();
-        };
+        const shareHdrBtn = document.getElementById('btn-header-share');
+        if (shareHdrBtn) shareHdrBtn.onclick = openShareSheet;
+        bindAlarmBannerControls();
 
         document.querySelectorAll('.nav-btn').forEach((btn) => {
           btn.onclick = () => {
@@ -7145,6 +7438,7 @@
               targetTab !== 'treinar' &&
               (targetTab === 'hoje' || targetTab === 'admin') &&
               curLog && curLog.clockRunning && !curLog.finishedToday &&
+              !isWorkoutLockedToday(curLog, curLog.activeWorkoutId) &&
               hasUnloggedActiveWorkout(curUid)
             ) {
               openAbandonWorkoutModal({
@@ -7213,7 +7507,7 @@
               }
               render();
             };
-            if (val !== state.homeLoadedWorkoutId && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+            if (val !== state.homeLoadedWorkoutId && log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId) && hasUnloggedActiveWorkout(uid)) {
               openAbandonWorkoutModal({
                 title: 'Abandonar Treino em Andamento?',
                 message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
@@ -7254,7 +7548,10 @@
 
           const heroStart = document.getElementById('btn-hero-start');
           if (heroStart) heroStart.onclick = () => {
-            if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
+            stopContinuousAlertLoop('hero_start');
+            if (!isWorkoutLockedToday(log, log.activeWorkoutId) && !log.clockRunning && !log.finishedToday) {
+              log.clockRunning = true;
+            }
             saveActiveSession();
             state.activeTab = 'treinar';
             render();
@@ -7299,6 +7596,7 @@
                 log.activeBlock = bId;
                 if (bId === 'cardio') {
                   log.activeWorkoutId = 'CARDIO';
+                  log.finishedToday = isWorkoutLockedToday(log, 'CARDIO');
                   saveActiveSession();
                   render();
                   return;
@@ -7308,10 +7606,11 @@
                   log.activeWorkoutId = firstInBlock.id;
                   log.selectedExerciseIdx = 0;
                 }
+                log.finishedToday = isWorkoutLockedToday(log, log.activeWorkoutId);
                 saveActiveSession();
                 render();
               };
-              if (bId !== log.activeBlock && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+              if (bId !== log.activeBlock && log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId) && hasUnloggedActiveWorkout(uid)) {
                 openAbandonWorkoutModal({
                   title: 'Trocar de Treino?',
                   message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
@@ -7334,10 +7633,11 @@
                 log.activeWorkoutId = wid;
                 log.activeBlock = wid === 'CUSTOM' ? 'custom' : (wid === 'CARDIO' ? 'cardio' : state.workouts[wid].block);
                 log.selectedExerciseIdx = 0;
+                log.finishedToday = isWorkoutLockedToday(log, wid);
                 saveActiveSession();
                 render();
               };
-              if (wid !== log.activeWorkoutId && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+              if (wid !== log.activeWorkoutId && log.clockRunning && !log.finishedToday && !isWorkoutLockedToday(log, log.activeWorkoutId) && hasUnloggedActiveWorkout(uid)) {
                 openAbandonWorkoutModal({
                   title: 'Trocar de Treino?',
                   message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
@@ -7360,17 +7660,35 @@
             if (editCustEmpty) editCustEmpty.onclick = openCustomWorkoutBuilder;
             return;
           }
-          const ex = userWorkoutData.exercises[Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1)];
+          const isLocked = isWorkoutLockedToday(log, log.activeWorkoutId);
+          const lockedNextBtn = document.getElementById('btn-locked-goto-next');
+          if (lockedNextBtn) lockedNextBtn.onclick = () => {
+            const nextWid = getNextWorkoutIdInSequence(log.activeWorkoutId);
+            log.activeWorkoutId = nextWid;
+            log.activeBlock = nextWid === 'CARDIO' ? 'cardio' : (state.workouts[nextWid] ? state.workouts[nextWid].block : log.activeBlock);
+            log.selectedExerciseIdx = 0;
+            log.clockRunning = false;
+            log.clockSeconds = 0;
+            log.finishedToday = isWorkoutLockedToday(log, nextWid);
+            syncHomeWithWorkout(nextWid);
+            saveActiveSession();
+            render();
+            showToast(`Próximo treino selecionado: ${nextWid}`);
+          };
+
+          const exIdx = Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1);
+          const ex = userWorkoutData.exercises[exIdx];
           const restInfo = getPrescribedRestInfo(ex);
+          const warnLocked = () => showToast('🔒 Sessão já finalizada hoje. Inicie o próximo treino para registrar novas séries.');
 
           const toggleClock = document.getElementById('btn-toggle-clock');
-          if (toggleClock) toggleClock.onclick = () => { log.clockRunning = !log.clockRunning; render(); };
+          if (toggleClock) toggleClock.onclick = () => { if (isLocked) return warnLocked(); log.clockRunning = !log.clockRunning; render(); };
 
           const verEditorBtn = document.getElementById('btn-open-version-editor');
-          if (verEditorBtn) verEditorBtn.onclick = () => openVersionEditorSheet(log.activeWorkoutId);
+          if (verEditorBtn) verEditorBtn.onclick = () => { if (isLocked) return warnLocked(); openVersionEditorSheet(log.activeWorkoutId); };
 
           const editCustBtn = document.getElementById('btn-treinar-edit-custom');
-          if (editCustBtn) editCustBtn.onclick = openCustomWorkoutBuilder;
+          if (editCustBtn) editCustBtn.onclick = () => { if (isLocked) return warnLocked(); openCustomWorkoutBuilder(); };
 
           const restCfgBtn = document.getElementById('btn-open-rest-config');
           if (restCfgBtn) restCfgBtn.onclick = openRestConfigSheet;
@@ -7379,10 +7697,11 @@
           if (toggleExRestBtn) toggleExRestBtn.onclick = () => { state.showExRestQuickEdit = !state.showExRestQuickEdit; render(); };
 
           const resetExRestBtn = document.getElementById('btn-reset-ex-rest');
-          if (resetExRestBtn) resetExRestBtn.onclick = () => { delete ex.customRest; render(); showToast('Descanso deste exercício voltou ao padrão.'); };
+          if (resetExRestBtn) resetExRestBtn.onclick = () => { if (isLocked) return warnLocked(); delete ex.customRest; render(); showToast('Descanso deste exercício voltou ao padrão.'); };
 
           document.querySelectorAll('[data-ex-rest-delta]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               const [phase, delta] = btn.dataset.exRestDelta.split(':');
               if (!ex.customRest) ex.customRest = {};
               const baseVal = getPhaseRestSec(ex, phase);
@@ -7392,15 +7711,27 @@
           });
 
           const repBtn = document.getElementById('btn-replace-ex');
-          if (repBtn) repBtn.onclick = openReplaceExerciseSheet;
+          if (repBtn) repBtn.onclick = () => { if (isLocked) return warnLocked(); openReplaceExerciseSheet(); };
 
           const exVideoBtn = document.getElementById('btn-open-ex-video');
           if (exVideoBtn) exVideoBtn.onclick = () => openExerciseVideoSheet(ex);
 
-          // Block and workout switcher handlers bound above before CARDIO/CUSTOM early return
+          const switchExerciseWithAbandonCheck = (targetIdx) => {
+            const curEx = userWorkoutData.exercises[Math.min(log.selectedExerciseIdx, userWorkoutData.exercises.length - 1)];
+            let markedAbandon = false;
+            if (!isLocked && targetIdx !== log.selectedExerciseIdx && curEx && markExerciseAbandonedIfEmpty(curEx)) {
+              markedAbandon = true;
+              saveActiveSession();
+            }
+            log.selectedExerciseIdx = targetIdx;
+            render();
+            if (markedAbandon) {
+              showToast(`⚠ ${curEx.shortName} pulado — registrado com status ABANDONADO.`);
+            }
+          };
 
           document.querySelectorAll('[data-select-ex]').forEach((btn) => {
-            btn.onclick = () => { log.selectedExerciseIdx = Number(btn.dataset.selectEx); render(); };
+            btn.onclick = () => switchExerciseWithAbandonCheck(Number(btn.dataset.selectEx));
           });
 
           document.querySelectorAll('[data-weight-step]').forEach((btn) => {
@@ -7409,6 +7740,7 @@
 
           const copyAll = document.getElementById('btn-copy-all-prev');
           if (copyAll) copyAll.onclick = () => {
+            if (isLocked) return warnLocked();
             const hist = getRealExerciseHistory(ex.name);
             ex.sets.forEach((s, idx) => {
               if (!s.done && hist.lastSets[idx]) {
@@ -7423,15 +7755,18 @@
 
           document.querySelectorAll('[data-set-tech]').forEach((sel) => {
             sel.onchange = (e) => {
+              if (isLocked) return warnLocked();
               const sIdx = Number(sel.dataset.setTech);
               const s = ex.sets[sIdx];
               s.technique = e.target.value;
               s.manualTechLock = true;
               const phaseSec = getPhaseRestSec(ex, s.phase);
               if (s.technique === 'rest_pause') {
+                stopContinuousAlertLoop('new_rest');
                 state.restTimer = { active: true, paused: false, seconds: 20, total: 20, phase: s.phase, modeLabel: `Rest pause (${PHASE_META[s.phase]?.label || s.phase} #${sIdx + 1})`, postSetSec: phaseSec, postSetLabel: formatTime(phaseSec) };
                 showToast('Rest pause selecionado • Timer iniciado (00:20)');
               } else if (s.technique === 'drop_set') {
+                stopContinuousAlertLoop('new_rest');
                 state.restTimer = { active: true, paused: false, seconds: 15, total: 15, phase: s.phase, modeLabel: `Drop set (${PHASE_META[s.phase]?.label || s.phase} #${sIdx + 1})`, postSetSec: phaseSec, postSetLabel: formatTime(phaseSec) };
                 showToast('Drop set selecionado • Timer iniciado (00:15)');
               } else {
@@ -7443,6 +7778,7 @@
 
           document.querySelectorAll('[data-copy-prev]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               triggerHaptic(12);
               const idx = Number(btn.dataset.copyPrev);
               const s = ex.sets[idx];
@@ -7461,6 +7797,7 @@
 
           document.querySelectorAll('[data-del-set]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               ex.sets.splice(Number(btn.dataset.delSet), 1);
               syncLastSetTechnique(ex);
               render();
@@ -7470,6 +7807,7 @@
 
           document.querySelectorAll('[data-adj-weight]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               triggerHaptic(12);
               const [i, d] = btn.dataset.adjWeight.split(':');
               const s = ex.sets[Number(i)];
@@ -7481,6 +7819,7 @@
 
           document.querySelectorAll('[data-adj-reps]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               triggerHaptic(12);
               const [i, d] = btn.dataset.adjReps.split(':');
               const s = ex.sets[Number(i)];
@@ -7492,6 +7831,7 @@
 
           document.querySelectorAll('[data-open-keypad]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               const [mode, idx] = btn.dataset.openKeypad.split(':');
               openQuickKeypad(mode, Number(idx));
             };
@@ -7499,10 +7839,14 @@
 
           document.querySelectorAll('[data-toggle-set]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
               const sIdx = Number(btn.dataset.toggleSet);
               const s = ex.sets[sIdx];
+              stopContinuousAlertLoop('set_action');
               s.done = !s.done;
+              let toastMsg = '';
               if (s.done) {
+                ex.abandoned = false;
                 if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
                 const hitPR = isSetPR(ex, s);
                 const timerMsg = startRestTimerForSet(ex, s, sIdx);
@@ -7512,18 +7856,43 @@
                   badge: hitPR ? 'NOVO PR!' : `SÉRIE #${sIdx + 1}`,
                   hapticPattern: hitPR ? [35, 45, 70] : 28
                 });
-                showToast(hitPR ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`);
+                toastMsg = hitPR ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`;
+
+                // Auto-transition to next pending exercise when all sets of current exercise are done
+                const allSetsDoneInEx = ex.sets.length > 0 && ex.sets.every((st) => st.done);
+                if (allSetsDoneInEx && userWorkoutData.exercises.length > 1) {
+                  const totalEx = userWorkoutData.exercises.length;
+                  let nextPending = -1;
+                  for (let offset = 1; offset < totalEx; offset++) {
+                    const candidateIdx = (exIdx + offset) % totalEx;
+                    const cand = userWorkoutData.exercises[candidateIdx];
+                    if (cand && Array.isArray(cand.sets) && cand.sets.some((st) => !st.done)) {
+                      nextPending = candidateIdx;
+                      break;
+                    }
+                  }
+                  if (nextPending !== -1) {
+                    log.selectedExerciseIdx = nextPending;
+                    const nextExObj = userWorkoutData.exercises[nextPending];
+                    toastMsg = `✓ ${ex.shortName} finalizado! Avançando para #${nextPending + 1} ${nextExObj.shortName} • ${timerMsg}`;
+                  } else {
+                    toastMsg = `✓ Todos os exercícios concluídos! Toque em Finalizar ✓.`;
+                  }
+                }
               } else {
                 triggerHaptic(12);
               }
               saveActiveSession();
               broadcastBetaSync(s.done ? 'set_done' : 'set_undo');
               render();
+              if (toastMsg) showToast(toastMsg);
             };
           });
 
           document.querySelectorAll('[data-start-rest]').forEach((btn) => {
             btn.onclick = () => {
+              if (isLocked) return warnLocked();
+              stopContinuousAlertLoop('start_rest');
               const parts = btn.dataset.startRest.split(':');
               const secs = Number(parts[0]);
               const lbl = parts[1] || 'Descanso';
@@ -7535,6 +7904,8 @@
 
           const postRestBtn = document.getElementById('btn-rest-postset');
           if (postRestBtn) postRestBtn.onclick = () => {
+            if (isLocked) return warnLocked();
+            stopContinuousAlertLoop('start_rest');
             const pSec = state.restTimer.postSetSec || restInfo.sec;
             state.restTimer = { active: true, paused: false, seconds: pSec, total: pSec, phase: state.restTimer.phase || 'VAL', modeLabel: 'Descanso pós-série', postSetSec: pSec, postSetLabel: formatTime(pSec) };
             render();
@@ -7548,7 +7919,12 @@
           };
 
           const skipRest = document.getElementById('btn-rest-skip');
-          if (skipRest) skipRest.onclick = () => { state.restTimer.active = false; state.restTimer.paused = false; render(); };
+          if (skipRest) skipRest.onclick = () => {
+            stopContinuousAlertLoop('skip_rest');
+            state.restTimer.active = false;
+            state.restTimer.paused = false;
+            render();
+          };
 
           document.querySelectorAll('[data-rest-delta]').forEach((btn) => {
             btn.onclick = () => {
@@ -7560,6 +7936,9 @@
 
           const addSet = document.getElementById('btn-add-set');
           if (addSet) addSet.onclick = () => {
+            if (isLocked) return warnLocked();
+            stopContinuousAlertLoop('add_set');
+            ex.abandoned = false;
             const prevLast = ex.sets[ex.sets.length - 1];
             ex.sets.push({
               id: `${ex.id}-extra-${Date.now()}`, phase: 'VAL', repRange: ex.valReps, technique: 'none', manualTechLock: false,
@@ -7573,13 +7952,24 @@
           };
 
           const nextEx = document.getElementById('btn-next-ex');
-          if (nextEx) nextEx.onclick = () => { log.selectedExerciseIdx = (log.selectedExerciseIdx + 1) % userWorkoutData.exercises.length; render(); };
+          if (nextEx) nextEx.onclick = () => {
+            const nextIdx = (log.selectedExerciseIdx + 1) % userWorkoutData.exercises.length;
+            switchExerciseWithAbandonCheck(nextIdx);
+          };
 
           const finBtn = document.getElementById('btn-finish-workout');
-          if (finBtn) finBtn.onclick = () => openFinishWorkoutSheet();
+          if (finBtn) finBtn.onclick = () => {
+            if (isLocked) return warnLocked();
+            openFinishWorkoutSheet();
+          };
 
           const exitBtn = document.getElementById('btn-exit-workout');
           if (exitBtn) exitBtn.onclick = () => {
+            if (isLocked) {
+              state.activeTab = 'hoje';
+              render();
+              return;
+            }
             if (hasUnloggedActiveWorkout(uid)) {
               openAbandonWorkoutModal({
                 title: 'Sair do Treino Ativo?',
