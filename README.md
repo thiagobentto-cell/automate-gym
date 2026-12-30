@@ -1,22 +1,28 @@
-# Automate Gym — Build Beta (`v1.6.0-unificado`)
+# Automate Gym — Build Beta (`v1.7.0-login`)
 
 Aplicativo mobile web/PWA da **Automate Team** para registro ultrarrápido de treinos de musculação e cardio, com sincronização na nuvem (Firebase Auth + Realtime Database) e ergonomia *thumb-zone first*.
 
 - **App publicado (GitHub Pages):** https://thiagobentto-cell.github.io/automate-gym/
-- **Versão em vigor:** `v1.6.0-unificado`
-- **Service Worker PWA:** `automate-gym-pwa-v1-6-0` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
+- **Versão em vigor:** `v1.7.0-login`
+- **Service Worker PWA:** `automate-gym-pwa-v1-7-0` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
 
-## Consolidação `v1.6.0-unificado`
+## Novidades da `v1.7.0-login`
 
-- **Temporizador Universal & Alerta Contínuo em Loop:** inicia automaticamente ao marcar qualquer série (`Aquec.`, `Reconh.`, `Válida`) com controles rápidos (`-15s`, `+15s`, `Pausar`, `Pular`). Ao zerar o descanso ou encerrar uma sessão de Cardio (modo Contínuo ou round final do HIIT), dispara loop contínuo e incisivo (som, vibração háptica, flash de tela / LED Torch API, pulso de borda `.alarm-loop-active` e banner sticky `#alarm-loop-banner`) que só para mediante ação explícita do usuário (`Parar Alerta`, `Dispensar`, toggle de nova série ou ajuste manual). Transições intermediárias de HIIT disparam pulso único para não interromper o fluxo dos tiros.
-- **Logotipo Explodindo com Partículas Radiais:** `#logo-explosion-overlay` combina animação de expansão central com 8 partículas radiais (`.animate-particle-burst`) na cor `--accent-color` sem bloquear o toque nos controles seguintes.
-- **Fluxo de Treino Inteligente (Auto-Transição, Abandono e Bloqueio):**
-  - Ao concluir a última série pendente do exercício atual, o app avança automaticamente para o próximo exercício com séries pendentes.
-  - Exercícios pulados ou deixados com `0` séries concluídas recebem `status: 'abandoned'` (`ABANDONADO`), visível no Histórico/Calendário e incluído nas exportações `.xlsx` (`Abandonados` e linhas `ABANDONADO`), `.csv`, `.json` e `.txt`.
-  - Finalizar o treino bloqueia reabertura e edições acidentais no mesmo dia (`lockedWorkouts`), liberando atalho direto para o próximo treino da sequência (`TR-06 → TR-07 → TR-08 → TR-09 → TR-06`).
-  - Modal de confirmação explícita impede descarte acidental quando o usuário tenta sair ou finalizar com `0` séries registradas no treino inteiro.
-- **Cabeçalho Limpo & Aba Personalizar:** botão de tema removido do cabeçalho superior (`#btn-header-theme` eliminado). Modos (`Escuro`, `Claro`, `Automático`), 6 cores de destaque (Crimson padrão da marca, Vermelho Fênix, Azul Elétrico, Verde Esmeralda, Laranja Neon, Roxo Cíclico), timbres (`Biptonal`, `Pulso Suave`, `Sino de Academia`, `Mudo`), volume, vibração, logotipo explodindo e LED/Flash ficam reunidos na aba **Personalizar**.
-- **Controle Master Only & Recursos Principais:** usuários ilimitados (Master isento), 9 treinos oficiais (`TR-01`–`TR-09`), aba **Admin** e compartilhamento exclusivos do Master (`thiagobentto@gmail.com` / PIN `9890`), Cardio diário/integrado e exportação `.xlsx` com opção de salvamento no Google Drive.
+- **Tela Interativa de Loading (Boot Mecânico + Circuito PCB):**
+  - Montagem progressiva das 3 duplas de anilhas (`8%`, `36%`, `66%`), trilhas PCB energizadas, barra de progresso com brilho e checklist real de 4 etapas (catálogo oficial `9/74`, cache PWA/alertas, preferências visuais e Firebase Cloud).
+  - Tocar no emblema central dispara anel de choque, 8 partículas radiais, feedback háptico/sonoro suave opcional (respeitando `Personalizar`) e acelera o carregamento.
+  - Card de dicas rápidas interativo e execução leve via `setTimeout` encadeado (preserva o timer principal de 1s do app).
+- **Tela de Login Oficial (`#auth-boot-overlay`):**
+  - Exibida após o loading para visitantes sem sessão ativa, com **Entrar com Conta Google** (Firebase Auth real + feedback de erro/carregamento), **Treinar Agora sem Conta (Modo Local)** (persistindo preferência offline) e gaveta discreta **Acesso Administrativo Master (PIN)** com teclado numérico e suporte a teclado físico (sem expor o PIN na interface).
+  - Transição pós-login com boas-vindas e prévia da navegação liberada (`4 abas` padrão ou `5 abas` com `Admin` para o Master) antes de entrar no app.
+  - Reabertura disponível no modal de Conta offline e retorno automático à tela de login ao sair da Conta Google.
+
+## Base Consolidada (`v1.6.0-unificado`)
+
+- **Temporizador Universal & Alerta Contínuo em Loop:** inicia automaticamente ao marcar qualquer série (`Aquec.`, `Reconh.`, `Válida`) com controles rápidos (`-15s`, `+15s`, `Pausar`, `Pular`). Ao zerar o descanso ou encerrar uma sessão de Cardio (Contínuo ou último tiro HIIT), dispara loop contínuo (som, háptico, flash/LED Torch, pulso de borda `.alarm-loop-active` e banner `#alarm-loop-banner`) até ação explícita do usuário.
+- **Logotipo Explodindo com Partículas Radiais:** expansão central com 8 partículas na cor `--accent-color`.
+- **Fluxo de Treino Inteligente:** auto-transição para o próximo exercício pendente, exercícios pulados registrados como `ABANDONADO` (Calendário/Histórico, `.xlsx`, `.csv`, `.json` e `.txt`), bloqueio de reabertura no mesmo dia (`lockedWorkouts`) e modal de confirmação de abandono (`0` séries).
+- **Cabeçalho Limpo & Aba Personalizar:** toda customização visual/sonora concentrada na aba **Personalizar**, mantendo `Admin` e compartilhamento exclusivos do Master (`thiagobentto@gmail.com` / PIN `9890`).
 
 ## Execução Local e Endpoints do Servidor
 
