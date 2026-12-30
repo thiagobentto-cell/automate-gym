@@ -75,6 +75,26 @@
       100% { transform: translateY(0); opacity: 1; }
     }
     .animate-sheet { animation: sheetUp 0.22s ease-out; }
+    @keyframes logoExplodeCore {
+      0% { transform: scale(0.35); opacity: 0; }
+      28% { transform: scale(1.22); opacity: 1; }
+      68% { transform: scale(1.06); opacity: 0.96; }
+      100% { transform: scale(1.75); opacity: 0; }
+    }
+    @keyframes logoExplodeRing {
+      0% { transform: scale(0.25); opacity: 0.95; }
+      100% { transform: scale(2.4); opacity: 0; }
+    }
+    @keyframes screenFlashFade {
+      0% { opacity: 0; }
+      18% { opacity: 0.92; }
+      50% { opacity: 0.35; }
+      72% { opacity: 0.85; }
+      100% { opacity: 0; }
+    }
+    .animate-logo-explode { animation: logoExplodeCore 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .animate-ring-explode { animation: logoExplodeRing 0.9s ease-out forwards; }
+    .animate-screen-flash { animation: screenFlashFade 0.55s ease-out forwards; }
   </style>
   <meta name="theme-color" content="#0f0f10" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -159,8 +179,8 @@
           id="btn-header-theme"
           type="button"
           class="w-10 h-10 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
-          aria-label="Personalizar identidade escura"
-          title="Identidade Visual (Dark Mode)"
+          aria-label="Personalizar cores, som e alertas"
+          title="Personalizar (Temas, Som & Alertas)"
         >
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
@@ -195,8 +215,8 @@
     <!-- Global Floating Rest Timer Dock (visible across tabs outside Treinar when active) -->
     <div id="global-rest-dock" class="hidden sticky safe-bottom-dock z-30 mx-3.5 mb-2"></div>
 
-    <!-- Sticky Bottom Navigation Bar (4 Tabs: Hoje, Treinar, Evolução, Admin) -->
-    <nav aria-label="Navegação principal" class="sticky bottom-0 z-30 bg-[var(--card)] border-t border-[var(--border)] px-2 pt-1.5 safe-pb-nav grid grid-cols-4 gap-1 sm:rounded-b-[28px]">
+    <!-- Sticky Bottom Navigation Bar (4 Tabs for users, + Admin exclusively when Master) -->
+    <nav id="bottom-nav" aria-label="Navegação principal" class="sticky bottom-0 z-30 bg-[var(--card)] border-t border-[var(--border)] px-1.5 pt-1.5 safe-pb-nav grid grid-cols-4 gap-1 sm:rounded-b-[28px]">
       <button data-tab="hoje" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="3" width="7" height="9" rx="1.5" />
@@ -222,7 +242,18 @@
         <span>Evolução</span>
       </button>
 
-      <button data-tab="admin" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
+      <button data-tab="personalizar" type="button" class="nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+          <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+          <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+          <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+        </svg>
+        <span class="truncate max-w-full">Personalizar</span>
+      </button>
+
+      <button id="nav-btn-admin" data-tab="admin" type="button" class="hidden nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-colors cursor-pointer" style="display:none">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
         </svg>
@@ -230,7 +261,11 @@
       </button>
     </nav>
 
-    <!-- Toast Notification (Permanent Dark Surface + Crimson Border) -->
+    <!-- Non-blocking Multisensory Alert Overlays (Logo Explosion & Screen Flash) -->
+    <div id="screen-flash-overlay" class="hidden pointer-events-none fixed inset-0 z-50" aria-hidden="true"></div>
+    <div id="logo-explosion-overlay" class="hidden pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6" aria-hidden="true"></div>
+
+    <!-- Toast Notification (Permanent Dark Surface + Accent Border) -->
     <div id="toast" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[390px] w-[calc(100%-2rem)] px-4 py-2.5 rounded-xl bg-[var(--card)] text-[var(--foreground)] border border-[var(--primary)] text-xs font-semibold shadow-2xl flex items-center justify-between gap-2 animate-pop" role="status" aria-live="polite">
       <span id="toast-text"></span>
     </div>
@@ -274,7 +309,11 @@
           machine: 'esteira',
           customMachine: '',
           minutes: 30,
-          done: false
+          done: false,
+          timerMode: 'continuous',
+          hiitWorkSec: 40,
+          hiitRestSec: 20,
+          hiitRounds: 8
         };
       }
 
@@ -286,7 +325,11 @@
           machine: validMachine,
           customMachine: typeof src.customMachine === 'string' ? src.customMachine.trim().slice(0, 40) : '',
           minutes: Math.min(360, Math.max(1, Math.round(toFiniteNumber(src.minutes, 30)))),
-          done: Boolean(src.done)
+          done: Boolean(src.done),
+          timerMode: src.timerMode === 'hiit' ? 'hiit' : 'continuous',
+          hiitWorkSec: Math.min(300, Math.max(10, Math.round(toFiniteNumber(src.hiitWorkSec, 40)))),
+          hiitRestSec: Math.min(300, Math.max(5, Math.round(toFiniteNumber(src.hiitRestSec, 20)))),
+          hiitRounds: Math.min(30, Math.max(1, Math.round(toFiniteNumber(src.hiitRounds, 8))))
         };
       }
 
@@ -328,11 +371,25 @@
       };
 
       const ACCENT_PRESETS = {
-        crimson:       { label: 'Vermelho Fênix (Crimson)', swatch: '#b42335', dark: ['#b42335', '#f8f8f8', '#ff7582'], light: ['#9f1225', '#ffffff', '#881322'] },
-        electric:      { label: 'Azul Elétrico',            swatch: '#2563eb', dark: ['#1d4ed8', '#ffffff', '#60a5fa'], light: ['#1e40af', '#ffffff', '#1e3a8a'] },
-        emerald:       { label: 'Verde Esmeralda',          swatch: '#10b981', dark: ['#047857', '#ffffff', '#34d399'], light: ['#065f46', '#ffffff', '#064e3b'] },
-        neon_orange:   { label: 'Laranja Neon',             swatch: '#ea580c', dark: ['#c2410c', '#ffffff', '#fb923c'], light: ['#9a3412', '#ffffff', '#7c2d12'] },
-        cyclic_purple: { label: 'Roxo Cíclico',             swatch: '#7c3aed', dark: ['#6d28d9', '#ffffff', '#c084fc'], light: ['#5b21b6', '#ffffff', '#4c1d95'] }
+        crimson:       { label: 'Crimson / Burgundy Red (Marca)', swatch: '#b42335', dark: ['#b42335', '#f8f8f8', '#ff7582'], light: ['#9f1225', '#ffffff', '#881322'], wcag: 'AA+ / AAA' },
+        phoenix:       { label: 'Vermelho Fênix',                 swatch: '#dc2626', dark: ['#dc2626', '#ffffff', '#f87171'], light: ['#b91c1c', '#ffffff', '#991b1b'], wcag: 'AA / AAA' },
+        electric:      { label: 'Azul Elétrico',                  swatch: '#2563eb', dark: ['#1d4ed8', '#ffffff', '#60a5fa'], light: ['#1e40af', '#ffffff', '#1e3a8a'], wcag: 'AAA' },
+        emerald:       { label: 'Verde Esmeralda',                swatch: '#10b981', dark: ['#047857', '#ffffff', '#34d399'], light: ['#065f46', '#ffffff', '#064e3b'], wcag: 'AAA' },
+        neon_orange:   { label: 'Laranja Neon',                   swatch: '#ea580c', dark: ['#c2410c', '#ffffff', '#fb923c'], light: ['#9a3412', '#ffffff', '#7c2d12'], wcag: 'AA+' },
+        cyclic_purple: { label: 'Roxo Cíclico',                   swatch: '#7c3aed', dark: ['#6d28d9', '#ffffff', '#c084fc'], light: ['#5b21b6', '#ffffff', '#4c1d95'], wcag: 'AAA' }
+      };
+
+      const ALERT_TONE_META = {
+        biptonal:   { label: 'Biptonal',         desc: 'Dois bipes firmes e claros para ambiente de academia' },
+        soft_pulse: { label: 'Pulso Suave',      desc: 'Acorde limpo e discreto sem estridência' },
+        gym_bell:   { label: 'Sino de Academia', desc: 'Ressonância metálica estilo sineta/box' },
+        mute:       { label: 'Mudo',             desc: 'Sem áudio (apenas alerta visual, flash e háptico)' }
+      };
+
+      const VISUAL_INTENSITY_META = {
+        discreet: { label: 'Discreto',                 desc: 'Brilho leve nas bordas e pulso sutil', opacity: 0.25, flashAlpha: 0.22 },
+        standard: { label: 'Padrão',                   desc: 'Equilíbrio ideal para academia e celular', opacity: 0.55, flashAlpha: 0.45 },
+        intense:  { label: 'Intenso (Alto Contraste)', desc: 'Máxima visibilidade mesmo sob luz forte', opacity: 0.92, flashAlpha: 0.80 }
       };
 
       function roundLoad(val, base) {
@@ -623,7 +680,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.4.0-evolucao',
+          version: 'v1.5.0-personalizar',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -669,6 +726,39 @@
         restTimer: {
           active: false, paused: false, seconds: 90, total: 90,
           phase: 'VAL', modeLabel: 'Descanso padrão', postSetSec: 90, postSetLabel: '01:30'
+        },
+        alertPrefs: {
+          soundTone: 'biptonal',
+          soundVolume: 80,
+          hapticEnabled: true,
+          visualIntensity: 'standard',
+          logoExplosionEnabled: true,
+          ledFlashEnabled: true,
+          cameraTorchEnabled: false
+        },
+        cardioTimers: {
+          standalone: {
+            running: false,
+            mode: 'continuous',
+            remainingSec: 1800,
+            totalSec: 1800,
+            hiitPhase: 'work',
+            hiitRound: 1,
+            hiitTotalRounds: 8,
+            hiitPhaseRemainingSec: 40,
+            hiitPhaseTotalSec: 40
+          },
+          workout: {
+            running: false,
+            mode: 'continuous',
+            remainingSec: 1800,
+            totalSec: 1800,
+            hiitPhase: 'work',
+            hiitRound: 1,
+            hiitTotalRounds: 8,
+            hiitPhaseRemainingSec: 40,
+            hiitPhaseTotalSec: 40
+          }
         },
         adminSettings: {
           liveGroupsEnabled: true,
@@ -765,6 +855,7 @@
 
       const STORAGE_KEYS = {
         visual: 'automate_team_visual_prefs_v3',
+        alerts: 'automate_gym_alerts_v1',
         rest: 'automate_gym_rest_prefs_v1',
         snapshots: 'automate_gym_snapshots_clean_v1',
         videos: 'automate_team_video_urls_v1',
@@ -1691,10 +1782,18 @@
         state.cloudAuth.loading = false;
 
         if (!fbUser) {
+          const wasMasterGoogle = Boolean(state.cloudAuth.user && state.cloudAuth.user.isMaster);
           state.cloudAuth.user = null;
           state.cloudAuth.syncStatus = 'local';
           state.cloudUsers = [];
           state.cloudUsersError = '';
+          if (wasMasterGoogle) {
+            state.accountRole = 'user';
+            state.masterAuth.unlocked = false;
+            state.activeUserId = 'me';
+            if (state.activeTab === 'admin') state.activeTab = 'hoje';
+            safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
+          }
           render();
           return;
         }
@@ -1771,6 +1870,7 @@
           state.accountRole = 'user';
           state.masterAuth.unlocked = false;
           state.activeUserId = 'me';
+          if (state.activeTab === 'admin') state.activeTab = 'hoje';
           safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
         }
         closeSheet();
@@ -1855,6 +1955,19 @@
         const savedProfile = safeReadStorage(STORAGE_KEYS.profile);
         if (savedProfile && typeof savedProfile.name === 'string' && savedProfile.name.trim()) {
           state.athleteProfile.name = savedProfile.name.trim().slice(0, 40);
+        }
+
+        const savedAlerts = safeReadStorage(STORAGE_KEYS.alerts);
+        if (savedAlerts && typeof savedAlerts === 'object') {
+          if (ALERT_TONE_META[savedAlerts.soundTone]) state.alertPrefs.soundTone = savedAlerts.soundTone;
+          if (Number.isFinite(Number(savedAlerts.soundVolume))) {
+            state.alertPrefs.soundVolume = Math.min(100, Math.max(0, Math.round(Number(savedAlerts.soundVolume))));
+          }
+          if (typeof savedAlerts.hapticEnabled === 'boolean') state.alertPrefs.hapticEnabled = savedAlerts.hapticEnabled;
+          if (VISUAL_INTENSITY_META[savedAlerts.visualIntensity]) state.alertPrefs.visualIntensity = savedAlerts.visualIntensity;
+          if (typeof savedAlerts.logoExplosionEnabled === 'boolean') state.alertPrefs.logoExplosionEnabled = savedAlerts.logoExplosionEnabled;
+          if (typeof savedAlerts.ledFlashEnabled === 'boolean') state.alertPrefs.ledFlashEnabled = savedAlerts.ledFlashEnabled;
+          if (typeof savedAlerts.cameraTorchEnabled === 'boolean') state.alertPrefs.cameraTorchEnabled = savedAlerts.cameraTorchEnabled;
         }
 
         const savedSession = safeReadStorage(STORAGE_KEYS.activeSession);
@@ -2115,6 +2228,15 @@
         return { modeObj, useDark, surface, accent, pair };
       }
 
+      function hexToRgba(hex, alpha) {
+        const clean = String(hex || '#b42335').trim().replace('#', '');
+        const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+        const r = parseInt(full.slice(0, 2), 16) || 180;
+        const g = parseInt(full.slice(2, 4), 16) || 35;
+        const b = parseInt(full.slice(4, 6), 16) || 53;
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+
       function applyThemeTokens() {
         const allKeys = [
           '--background', '--card', '--content', '--sidebar',
@@ -2122,7 +2244,8 @@
           '--secondary', '--secondary-foreground', '--accent',
           '--success', '--warning', '--error', '--chart-2',
           '--circuit-deep', '--circuit-mid',
-          '--primary', '--primary-foreground', '--primary-glow', '--link'
+          '--primary', '--primary-foreground', '--primary-glow', '--link',
+          '--accent-color', '--bg-surface', '--alert-glow'
         ];
         allKeys.forEach((k) => {
           appShell.style.removeProperty(k);
@@ -2130,6 +2253,8 @@
         });
 
         const { useDark, surface, pair } = resolveActiveThemeTokens();
+        const intensityMeta = VISUAL_INTENSITY_META[state.alertPrefs.visualIntensity] || VISUAL_INTENSITY_META.standard;
+        const alertGlow = hexToRgba(pair[2], intensityMeta.opacity);
         const applyVars = (varsObj) => {
           Object.entries(varsObj).forEach(([k, v]) => {
             appShell.style.setProperty(k, v);
@@ -2142,7 +2267,10 @@
           '--primary': pair[0],
           '--primary-foreground': pair[1],
           '--primary-glow': pair[2],
-          '--link': pair[2]
+          '--link': pair[2],
+          '--accent-color': pair[0],
+          '--bg-surface': surface.vars['--card'] || '#161618',
+          '--alert-glow': alertGlow
         });
 
         const scheme = useDark ? 'dark' : 'light';
@@ -2151,10 +2279,24 @@
         appShell.style.colorScheme = scheme;
       }
 
+      function saveAlertPrefs() {
+        safeWriteStorage(STORAGE_KEYS.alerts, {
+          soundTone: state.alertPrefs.soundTone,
+          soundVolume: state.alertPrefs.soundVolume,
+          hapticEnabled: Boolean(state.alertPrefs.hapticEnabled),
+          visualIntensity: state.alertPrefs.visualIntensity,
+          logoExplosionEnabled: Boolean(state.alertPrefs.logoExplosionEnabled),
+          ledFlashEnabled: Boolean(state.alertPrefs.ledFlashEnabled),
+          cameraTorchEnabled: Boolean(state.alertPrefs.cameraTorchEnabled)
+        });
+      }
+
       function updateHeader() {
         const sub = document.getElementById('header-subtitle');
         const shareBtn = document.getElementById('btn-header-share');
         const accBtn = document.getElementById('btn-header-account');
+        const bottomNav = document.getElementById('bottom-nav');
+        const adminNavBtn = document.getElementById('nav-btn-admin');
         const isMaster = state.accountRole === 'master';
         const cu = state.cloudAuth && state.cloudAuth.user;
         if (sub) {
@@ -2184,21 +2326,172 @@
           shareBtn.classList.toggle('hidden', !isMaster);
           shareBtn.style.display = isMaster ? 'flex' : 'none';
         }
-
+        if (bottomNav) {
+          bottomNav.classList.toggle('grid-cols-5', isMaster);
+          bottomNav.classList.toggle('grid-cols-4', !isMaster);
+        }
         document.querySelectorAll('.nav-btn').forEach((btn) => {
           const isActive = btn.dataset.tab === state.activeTab;
           btn.className = isActive
             ? 'nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-semibold soft-primary-bg text-[var(--primary)] border soft-primary-border transition-colors cursor-pointer'
             : 'nav-btn h-14 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] border border-transparent transition-colors cursor-pointer';
         });
+        if (adminNavBtn) {
+          adminNavBtn.classList.toggle('hidden', !isMaster);
+          adminNavBtn.style.display = isMaster ? 'flex' : 'none';
+        }
       }
 
       function triggerHaptic(pattern) {
+        if (state.alertPrefs && state.alertPrefs.hapticEnabled === false) return;
         try {
           if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
             navigator.vibrate(pattern || 20);
           }
         } catch (err) {}
+      }
+
+      let sharedAudioCtx = null;
+      let logoExplodeTimer = null;
+      let screenFlashTimer = null;
+
+      function getAlertAudioContext() {
+        try {
+          const AudioCtx = (typeof window !== 'undefined') ? (window.AudioContext || window.webkitAudioContext) : null;
+          if (!AudioCtx) return null;
+          if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+          if (sharedAudioCtx.state === 'suspended' && typeof sharedAudioCtx.resume === 'function') {
+            sharedAudioCtx.resume().catch(() => {});
+          }
+          return sharedAudioCtx;
+        } catch (err) {
+          return null;
+        }
+      }
+
+      function playAlertTone(overrideTone, overrideVolume) {
+        const tone = overrideTone || state.alertPrefs.soundTone;
+        const volPct = (overrideVolume !== undefined) ? Number(overrideVolume) : Number(state.alertPrefs.soundVolume);
+        if (tone === 'mute' || !Number.isFinite(volPct) || volPct <= 0) return false;
+        const gainPeak = Math.min(0.45, Math.max(0.02, (volPct / 100) * 0.36));
+        const ctx = getAlertAudioContext();
+        if (!ctx) return false;
+        try {
+          const now = ctx.currentTime;
+          const scheduleNote = (freq, startOffset, dur, type, volMul) => {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = type || 'triangle';
+            osc.frequency.setValueAtTime(freq, now + startOffset);
+            g.gain.setValueAtTime(0.0001, now + startOffset);
+            g.gain.exponentialRampToValueAtTime(gainPeak * (volMul || 1), now + startOffset + 0.015);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+            osc.connect(g);
+            g.connect(ctx.destination);
+            osc.start(now + startOffset);
+            osc.stop(now + startOffset + dur + 0.02);
+          };
+
+          if (tone === 'biptonal') {
+            scheduleNote(880, 0, 0.12, 'triangle', 0.9);
+            scheduleNote(1174.66, 0.14, 0.18, 'triangle', 1.0);
+          } else if (tone === 'soft_pulse') {
+            scheduleNote(523.25, 0, 0.24, 'sine', 0.75);
+            scheduleNote(659.25, 0.05, 0.26, 'sine', 0.65);
+          } else if (tone === 'gym_bell') {
+            scheduleNote(1046.5, 0, 0.42, 'sine', 1.0);
+            scheduleNote(1567.98, 0, 0.34, 'triangle', 0.5);
+            scheduleNote(2093, 0, 0.24, 'sine', 0.3);
+          }
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function triggerLogoExplosion(opts) {
+        const cfg = opts || {};
+        if (!cfg.force && state.alertPrefs.logoExplosionEnabled === false) return false;
+        const overlay = document.getElementById('logo-explosion-overlay');
+        if (!overlay) return false;
+        const { pair } = resolveActiveThemeTokens();
+        const intensity = VISUAL_INTENSITY_META[state.alertPrefs.visualIntensity] || VISUAL_INTENSITY_META.standard;
+        const badgeText = cfg.badge ? String(cfg.badge) : 'AUTOMATE GYM';
+        if (logoExplodeTimer) clearTimeout(logoExplodeTimer);
+        overlay.classList.remove('hidden');
+        overlay.innerHTML = `
+          <div class="relative flex flex-col items-center justify-center pointer-events-none select-none">
+            <div class="absolute w-40 h-40 rounded-full animate-ring-explode" style="border: 4px solid ${pair[2]}; box-shadow: 0 0 38px var(--alert-glow);"></div>
+            <div class="absolute w-28 h-28 rounded-full animate-ring-explode" style="border: 2px solid ${pair[0]}; animation-delay: 80ms;"></div>
+            <div class="animate-logo-explode rounded-3xl px-5 py-4 border-2 flex flex-col items-center gap-1.5 shadow-2xl" style="background-color: var(--bg-surface); border-color: var(--accent-color); box-shadow: 0 0 ${Math.round(36 * intensity.opacity)}px var(--alert-glow);">
+              <div class="w-24 h-14 rounded-2xl bg-[#110e10] border border-[var(--accent-color)] flex items-center justify-center">
+                ${getTechBarbellSvg('w-20 h-12')}
+              </div>
+              <span class="text-xs font-black tracking-widest uppercase" style="color: ${pair[2]};">${escapeHtml(badgeText)}</span>
+            </div>
+          </div>
+        `;
+        logoExplodeTimer = setTimeout(() => {
+          overlay.classList.add('hidden');
+          overlay.innerHTML = '';
+        }, 950);
+        return true;
+      }
+
+      function triggerScreenOrTorchFlash(opts) {
+        const cfg = opts || {};
+        if (!cfg.force && state.alertPrefs.ledFlashEnabled === false) return false;
+        const overlay = document.getElementById('screen-flash-overlay');
+        const { pair } = resolveActiveThemeTokens();
+        const intensity = VISUAL_INTENSITY_META[state.alertPrefs.visualIntensity] || VISUAL_INTENSITY_META.standard;
+        if (overlay) {
+          if (screenFlashTimer) clearTimeout(screenFlashTimer);
+          overlay.classList.remove('hidden');
+          overlay.style.background = `radial-gradient(circle at center, rgba(255,255,255,${intensity.flashAlpha}) 0%, ${hexToRgba(pair[0], intensity.flashAlpha * 0.65)} 65%, transparent 100%)`;
+          overlay.classList.remove('animate-screen-flash');
+          if (typeof overlay.offsetWidth === 'number') void overlay.offsetWidth;
+          overlay.classList.add('animate-screen-flash');
+          screenFlashTimer = setTimeout(() => {
+            overlay.classList.add('hidden');
+            overlay.classList.remove('animate-screen-flash');
+          }, 560);
+        }
+
+        if (cfg.tryTorch !== false && state.alertPrefs.cameraTorchEnabled && typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+          navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then((stream) => {
+            const track = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+            if (track && typeof track.applyConstraints === 'function') {
+              const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : null;
+              if (!caps || caps.torch) {
+                track.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {});
+              }
+            }
+            setTimeout(() => {
+              try {
+                if (track && typeof track.applyConstraints === 'function') {
+                  track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+                }
+                if (stream.getTracks) stream.getTracks().forEach((t) => t.stop());
+              } catch (err) {}
+            }, 220);
+          }).catch(() => {});
+        }
+        return true;
+      }
+
+      function triggerWorkoutAlert(opts) {
+        const cfg = opts || {};
+        const isStrong = Boolean(cfg.isPR || cfg.type === 'rest_end' || cfg.type === 'cardio_done' || cfg.type === 'cardio_interval');
+        playAlertTone(cfg.soundTone, cfg.soundVolume);
+        triggerHaptic(cfg.hapticPattern || (isStrong ? [75, 45, 75] : 28));
+        triggerLogoExplosion({ badge: cfg.badge || (cfg.isPR ? 'NOVO PR!' : 'AUTOMATE GYM'), force: cfg.force });
+        triggerScreenOrTorchFlash({ force: cfg.force, tryTorch: cfg.tryTorch !== false });
+        state.lastAlertMeta = {
+          at: Date.now(),
+          type: cfg.type || 'generic',
+          tone: state.alertPrefs.soundTone,
+          intensity: state.alertPrefs.visualIntensity
+        };
       }
 
       function updateGlobalRestDock() {
@@ -2256,6 +2549,109 @@
         };
       }
 
+      function resetCardioTimerForBucket(bucketKey, cObj) {
+        const cfg = normalizeCardioState(cObj);
+        const totalContSec = cfg.minutes * 60;
+        const totalHiitSec = (cfg.hiitWorkSec + cfg.hiitRestSec) * cfg.hiitRounds;
+        state.cardioTimers[bucketKey] = {
+          running: false,
+          mode: cfg.timerMode,
+          remainingSec: cfg.timerMode === 'hiit' ? totalHiitSec : totalContSec,
+          totalSec: cfg.timerMode === 'hiit' ? totalHiitSec : totalContSec,
+          hiitPhase: 'work',
+          hiitRound: 1,
+          hiitTotalRounds: cfg.hiitRounds,
+          hiitPhaseRemainingSec: cfg.hiitWorkSec,
+          hiitPhaseTotalSec: cfg.hiitWorkSec
+        };
+      }
+
+      function advanceHiitTimerPhase(bucketKey, log) {
+        const t = state.cardioTimers && state.cardioTimers[bucketKey];
+        if (!t) return 'none';
+        const isStandalone = bucketKey === 'standalone';
+        const cBucket = getCardioBucket(log, isStandalone);
+        const cfg = normalizeCardioState(cBucket);
+        t.hiitTotalRounds = cfg.hiitRounds;
+        if (t.hiitPhase === 'work') {
+          if (t.hiitRound >= cfg.hiitRounds) {
+            t.running = false;
+            t.hiitPhaseRemainingSec = 0;
+            t.remainingSec = 0;
+            cBucket.done = true;
+            if (!isStandalone) cBucket.enabledInWorkout = true;
+            saveActiveSession();
+            broadcastBetaSync('cardio_done');
+            triggerWorkoutAlert({ type: 'cardio_done', badge: 'HIIT CONCLUÍDO!' });
+            showToast('✓ Cardio HIIT concluído! Todos os tiros finalizados.');
+            return 'done';
+          }
+          t.hiitPhase = 'rest';
+          t.hiitPhaseTotalSec = cfg.hiitRestSec;
+          t.hiitPhaseRemainingSec = cfg.hiitRestSec;
+          triggerWorkoutAlert({ type: 'cardio_interval', badge: `DESCANSO ${t.hiitRound}/${cfg.hiitRounds}` });
+          showToast(`Tiro #${t.hiitRound}/${cfg.hiitRounds} concluído! Descanse ${cfg.hiitRestSec}s.`);
+          return 'rest';
+        }
+        t.hiitRound = Math.min(cfg.hiitRounds, t.hiitRound + 1);
+        t.hiitPhase = 'work';
+        t.hiitPhaseTotalSec = cfg.hiitWorkSec;
+        t.hiitPhaseRemainingSec = cfg.hiitWorkSec;
+        triggerWorkoutAlert({ type: 'cardio_interval', badge: `TIRO ${t.hiitRound}/${cfg.hiitRounds}` });
+        showToast(`Tiro #${t.hiitRound}/${cfg.hiitRounds} — Vai com tudo!`);
+        return 'work';
+      }
+
+      function tickCardioTimers(log) {
+        if (!state.cardioTimers || !log) return;
+        let shouldRender = false;
+        ['standalone', 'workout'].forEach((bucketKey) => {
+          const t = state.cardioTimers[bucketKey];
+          if (!t || !t.running) return;
+          const isStandalone = bucketKey === 'standalone';
+          const cBucket = getCardioBucket(log, isStandalone);
+          const cfg = normalizeCardioState(cBucket);
+          t.mode = cfg.timerMode;
+          if (t.mode === 'continuous') {
+            if (t.remainingSec > 1) {
+              t.remainingSec -= 1;
+              const pct = Math.max(0, Math.round((t.remainingSec / Math.max(1, t.totalSec)) * 100)) + '%';
+              const ce = document.getElementById(`cardio-timer-clock-${bucketKey}`);
+              const be = document.getElementById(`cardio-timer-bar-${bucketKey}`);
+              if (ce) ce.textContent = formatTime(t.remainingSec);
+              if (be) be.style.width = pct;
+            } else {
+              t.remainingSec = 0;
+              t.running = false;
+              cBucket.done = true;
+              if (!isStandalone) cBucket.enabledInWorkout = true;
+              saveActiveSession();
+              broadcastBetaSync('cardio_done');
+              triggerWorkoutAlert({ type: 'cardio_done', badge: 'CARDIO CONCLUÍDO!' });
+              showToast(`✓ Timer de Cardio concluído (${cfg.minutes} min)!`);
+              shouldRender = true;
+            }
+          } else {
+            if (t.remainingSec > 0) t.remainingSec -= 1;
+            if (t.hiitPhaseRemainingSec > 1) {
+              t.hiitPhaseRemainingSec -= 1;
+              const pct = Math.max(0, Math.round((t.hiitPhaseRemainingSec / Math.max(1, t.hiitPhaseTotalSec)) * 100)) + '%';
+              const ce = document.getElementById(`cardio-timer-clock-${bucketKey}`);
+              const be = document.getElementById(`cardio-timer-bar-${bucketKey}`);
+              if (ce) ce.textContent = formatTime(t.hiitPhaseRemainingSec);
+              if (be) be.style.width = pct;
+            } else {
+              t.hiitPhaseRemainingSec = 0;
+              advanceHiitTimerPhase(bucketKey, log);
+              shouldRender = true;
+            }
+          }
+        });
+        if (shouldRender && (state.activeTab === 'treinar' || state.activeTab === 'hoje')) {
+          render();
+        }
+      }
+
       setInterval(() => {
         const uid = getEffectiveUserId();
         const log = getUserLog(uid);
@@ -2279,12 +2675,17 @@
           } else {
             state.restTimer.active = false;
             state.restTimer.paused = false;
-            triggerHaptic([70, 50, 70]);
+            triggerWorkoutAlert({
+              type: 'rest_end',
+              badge: 'PRÓXIMA SÉRIE!',
+              hapticPattern: [70, 50, 70]
+            });
             showToast('Descanso concluído! Hora da próxima série.');
             updateGlobalRestDock();
             if (state.activeTab === 'treinar') render();
           }
         }
+        tickCardioTimers(log);
       }, 1000);
 
       // -------------------- PAINEL DE CARDIO COMPARTILHADO (DIA SÓ DE CARDIO OU DENTRO DE UM TREINO) --------------------
@@ -2293,8 +2694,11 @@
       }
 
       function renderCardioPanelHtml(log, isStandalone) {
+        const bucketKey = isStandalone ? 'standalone' : 'workout';
         const cardio = normalizeCardioState(getCardioBucket(log, isStandalone));
         const machineLabel = getCardioMachineLabel(cardio.machine, cardio.customMachine);
+        if (!state.cardioTimers[bucketKey]) resetCardioTimerForBucket(bucketKey, cardio);
+        const timerState = state.cardioTimers[bucketKey];
 
         if (!isStandalone && !cardio.enabledInWorkout) {
           return `
@@ -2303,7 +2707,7 @@
                 <p class="text-xs font-bold text-[var(--foreground)]">Cardio no Treino (Opcional)</p>
                 <p class="text-xs text-[var(--muted-foreground)]">Inclua esteira, caminhada livre, elíptico e o tempo total neste dia.</p>
               </div>
-              <button data-cardio-enable="1" type="button" class="shrink-0 h-9 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">+ Incluir Cardio</button>
+              <button data-cardio-enable="1" type="button" class="shrink-0 h-11 px-3 rounded-xl soft-primary-bg border soft-primary-border text-xs font-bold text-[var(--primary)] cursor-pointer">+ Incluir Cardio</button>
             </section>
           `;
         }
@@ -2326,6 +2730,15 @@
               : 'bg-[var(--content)] border-[var(--border)] text-[var(--muted-foreground)]'
           }">${m} min</button>
         `).join('');
+
+        const isHiit = cardio.timerMode === 'hiit';
+        const displayClockSec = isHiit ? timerState.hiitPhaseRemainingSec : timerState.remainingSec;
+        const displayTotalSec = isHiit ? timerState.hiitPhaseTotalSec : timerState.totalSec;
+        const timerPct = Math.max(0, Math.round((displayClockSec / Math.max(1, displayTotalSec)) * 100));
+        const hiitPhaseLabel = timerState.hiitPhase === 'work'
+          ? `Tiro ${timerState.hiitRound}/${cardio.hiitRounds} • Alta Intensidade`
+          : `Descanso ${timerState.hiitRound}/${cardio.hiitRounds}`;
+        const toneLabel = (ALERT_TONE_META[state.alertPrefs.soundTone] || ALERT_TONE_META.biptonal).label;
 
         return `
           <section class="bg-[var(--card)] circuit-card border ${cardio.done ? 'soft-success-border border-2' : 'border-[var(--border)]'} rounded-2xl p-4 space-y-3 shadow-sm animate-pop">
@@ -2363,6 +2776,74 @@
               <div class="flex items-center gap-1.5 flex-wrap">${presetMins}</div>
             </div>
 
+            <!-- Timer Ativo de Cardio (Contínuo & HIIT/Tiros com alertas unificados) -->
+            <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2.5" style="${timerState.running ? 'border-color: var(--accent-color); box-shadow: 0 0 14px var(--alert-glow);' : ''}">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-xs font-bold text-[var(--foreground)]">Timer de Cardio</span>
+                <div class="grid grid-cols-2 gap-1 bg-[var(--card)] p-0.5 rounded-lg border border-[var(--card-border)]">
+                  <button data-cardio-timer-mode="continuous" type="button" class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer ${!isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">Contínuo</button>
+                  <button data-cardio-timer-mode="hiit" type="button" class="h-8 px-2.5 rounded-md text-xs font-bold cursor-pointer ${isHiit ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">HIIT / Tiros</button>
+                </div>
+              </div>
+
+              ${isHiit ? `
+                <div class="grid grid-cols-3 gap-1.5 text-center">
+                  <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
+                    <span class="block text-xs text-[var(--muted-foreground)]">Tiro</span>
+                    <div class="flex items-center justify-between gap-1">
+                      <button data-cardio-hiit-adj="work:-5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <span class="text-xs font-bold tabular-nums">${cardio.hiitWorkSec}s</span>
+                      <button data-cardio-hiit-adj="work:5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                    </div>
+                  </div>
+                  <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
+                    <span class="block text-xs text-[var(--muted-foreground)]">Descanso</span>
+                    <div class="flex items-center justify-between gap-1">
+                      <button data-cardio-hiit-adj="rest:-5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <span class="text-xs font-bold tabular-nums">${cardio.hiitRestSec}s</span>
+                      <button data-cardio-hiit-adj="rest:5" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                    </div>
+                  </div>
+                  <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1">
+                    <span class="block text-xs text-[var(--muted-foreground)]">Tiros</span>
+                    <div class="flex items-center justify-between gap-1">
+                      <button data-cardio-hiit-adj="rounds:-1" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">−</button>
+                      <span class="text-xs font-bold tabular-nums">${cardio.hiitRounds}x</span>
+                      <button data-cardio-hiit-adj="rounds:1" type="button" class="w-7 h-7 rounded bg-[var(--content)] text-xs font-bold cursor-pointer">+</button>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md ${isHiit && timerState.hiitPhase === 'work' ? 'soft-primary-bg text-[var(--primary)]' : (isHiit ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]')}">
+                    ${isHiit ? hiitPhaseLabel : `Tempo Contínuo (${cardio.minutes} min)`}
+                  </span>
+                </div>
+                <span id="cardio-timer-clock-${bucketKey}" class="text-2xl font-bold tabular-nums text-[var(--foreground)]">${formatTime(displayClockSec)}</span>
+              </div>
+
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                <div id="cardio-timer-bar-${bucketKey}" class="h-full bg-[var(--primary)] transition-all duration-300" style="width: ${timerPct}%"></div>
+              </div>
+
+              <div class="grid ${isHiit ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5">
+                <button data-cardio-timer-toggle="${bucketKey}" type="button" class="h-11 rounded-xl ${timerState.running ? 'soft-warning-bg text-[var(--warning)] border soft-warning-border' : 'bg-[var(--primary)] text-[var(--primary-foreground)]'} text-xs font-bold cursor-pointer">
+                  ${timerState.running ? '⏸ Pausar' : '▶ Iniciar'}
+                </button>
+                ${isHiit ? `
+                  <button data-cardio-timer-next="${bucketKey}" type="button" class="h-11 rounded-xl soft-primary-bg border soft-primary-border text-[var(--primary)] text-xs font-bold cursor-pointer">
+                    ⏭ Próx. Tiro
+                  </button>
+                ` : ''}
+                <button data-cardio-timer-reset="${bucketKey}" type="button" class="h-11 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--muted-foreground)] cursor-pointer">
+                  ↺ Resetar
+                </button>
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)]">Alertas sincronizados (Personalizar): ${escapeHtml(toneLabel)} • Logo${state.alertPrefs.logoExplosionEnabled ? ' ✓' : ' Off'} • LED/Flash${state.alertPrefs.ledFlashEnabled ? ' ✓' : ' Off'}</p>
+            </div>
+
             <button data-cardio-toggle-done type="button" class="w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer ${
               cardio.done
                 ? 'soft-success-bg text-[var(--success)] border-2 soft-success-border'
@@ -2383,7 +2864,9 @@
       function bindCardioEvents(uid, isStandalone) {
         const log = getUserLog(uid);
         if (!log) return;
+        const bucketKey = isStandalone ? 'standalone' : 'workout';
         const cObj = getCardioBucket(log, isStandalone);
+        if (!state.cardioTimers[bucketKey]) resetCardioTimerForBucket(bucketKey, cObj);
 
         const syncLiveDoneButtonText = () => {
           const lbl = document.querySelector('[data-cardio-done-label]');
@@ -2398,7 +2881,10 @@
           btn.onclick = () => {
             const enable = btn.dataset.cardioEnable === '1';
             cObj.enabledInWorkout = enable;
-            if (!enable) cObj.done = false;
+            if (!enable) {
+              cObj.done = false;
+              resetCardioTimerForBucket(bucketKey, cObj);
+            }
             saveActiveSession();
             render();
             showToast(enable ? 'Cardio adicionado a este treino!' : 'Cardio removido deste treino.');
@@ -2427,6 +2913,7 @@
         document.querySelectorAll('[data-cardio-delta]').forEach((btn) => {
           btn.onclick = () => {
             cObj.minutes = Math.min(360, Math.max(1, Math.round(toFiniteNumber(cObj.minutes, 30)) + Number(btn.dataset.cardioDelta)));
+            if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
             saveActiveSession();
             render();
           };
@@ -2435,6 +2922,7 @@
         document.querySelectorAll('[data-cardio-set-min]').forEach((btn) => {
           btn.onclick = () => {
             cObj.minutes = Math.min(360, Math.max(1, Number(btn.dataset.cardioSetMin)));
+            if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
             saveActiveSession();
             render();
           };
@@ -2446,6 +2934,7 @@
             const parsed = parseInt(e.target.value, 10);
             if (Number.isFinite(parsed) && parsed >= 1) {
               cObj.minutes = Math.min(360, Math.max(1, parsed));
+              if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
               saveActiveSession();
               syncLiveDoneButtonText();
             }
@@ -2453,15 +2942,82 @@
           minInput.onchange = (e) => {
             const parsed = parseInt(e.target.value, 10);
             cObj.minutes = Math.min(360, Math.max(1, Number.isFinite(parsed) ? parsed : 30));
+            if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
             saveActiveSession();
             render();
           };
         }
 
+        document.querySelectorAll('[data-cardio-timer-mode]').forEach((btn) => {
+          btn.onclick = () => {
+            cObj.timerMode = btn.dataset.cardioTimerMode === 'hiit' ? 'hiit' : 'continuous';
+            if (!isStandalone) cObj.enabledInWorkout = true;
+            resetCardioTimerForBucket(bucketKey, cObj);
+            saveActiveSession();
+            render();
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-hiit-adj]').forEach((btn) => {
+          btn.onclick = () => {
+            const [field, rawDelta] = btn.dataset.cardioHiitAdj.split(':');
+            const delta = Number(rawDelta);
+            const norm = normalizeCardioState(cObj);
+            if (field === 'work') cObj.hiitWorkSec = Math.min(300, Math.max(10, norm.hiitWorkSec + delta));
+            else if (field === 'rest') cObj.hiitRestSec = Math.min(300, Math.max(5, norm.hiitRestSec + delta));
+            else if (field === 'rounds') cObj.hiitRounds = Math.min(30, Math.max(1, norm.hiitRounds + delta));
+            if (!state.cardioTimers[bucketKey].running) resetCardioTimerForBucket(bucketKey, cObj);
+            saveActiveSession();
+            render();
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-timer-toggle]').forEach((btn) => {
+          btn.onclick = () => {
+            const bKey = btn.dataset.cardioTimerToggle;
+            const t = state.cardioTimers[bKey];
+            if (!t) return;
+            if (t.remainingSec <= 0 || (t.mode === 'hiit' && t.hiitPhaseRemainingSec <= 0)) {
+              resetCardioTimerForBucket(bKey, cObj);
+            }
+            state.cardioTimers[bKey].running = !state.cardioTimers[bKey].running;
+            if (!isStandalone) cObj.enabledInWorkout = true;
+            getAlertAudioContext();
+            triggerHaptic(15);
+            saveActiveSession();
+            render();
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-timer-next]').forEach((btn) => {
+          btn.onclick = () => {
+            const bKey = btn.dataset.cardioTimerNext;
+            advanceHiitTimerPhase(bKey, log);
+            saveActiveSession();
+            render();
+          };
+        });
+
+        document.querySelectorAll('[data-cardio-timer-reset]').forEach((btn) => {
+          btn.onclick = () => {
+            const bKey = btn.dataset.cardioTimerReset;
+            resetCardioTimerForBucket(bKey, cObj);
+            triggerHaptic(12);
+            saveActiveSession();
+            render();
+          };
+        });
+
         document.querySelectorAll('[data-cardio-toggle-done]').forEach((btn) => {
           btn.onclick = () => {
             cObj.done = !cObj.done;
             if (!isStandalone) cObj.enabledInWorkout = true;
+            if (cObj.done) {
+              if (state.cardioTimers[bucketKey]) state.cardioTimers[bucketKey].running = false;
+              triggerWorkoutAlert({ type: 'cardio_done', badge: 'CARDIO CONCLUÍDO!' });
+            } else {
+              triggerHaptic(12);
+            }
             saveActiveSession();
             broadcastBetaSync(cObj.done ? 'cardio_done' : 'cardio_undo');
             render();
@@ -3353,7 +3909,8 @@
 
           <section class="sticky safe-bottom-dock z-20 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-3 shadow-lg space-y-2.5">
             ${restDockSection}
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-4 gap-1.5">
+              <button id="btn-exit-workout" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--muted-foreground)] cursor-pointer">Sair</button>
               <button id="btn-add-set" type="button" class="h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold cursor-pointer">+ Série</button>
               <button id="btn-next-ex" type="button" class="h-11 rounded-xl soft-primary-bg text-[var(--primary)] text-xs font-bold cursor-pointer">Próximo →</button>
               <button id="btn-finish-workout" type="button" class="h-11 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Finalizar ✓</button>
@@ -4932,11 +5489,63 @@
 
       function openAccountSheet() {
         const cu = state.cloudAuth && state.cloudAuth.user;
+        const isMaster = state.accountRole === 'master';
         const installBtnHtml = !state.pwa.isStandalone ? `
           <button id="btn-sheet-install-pwa" type="button" class="w-full h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold cursor-pointer">
             ${state.pwa.canPromptInstall ? 'Instalar App na Tela Inicial' : 'Como Instalar o App no Celular'}
           </button>
         ` : '';
+        const masterSheetHtml = isMaster ? `
+          <div class="p-3 rounded-xl soft-primary-bg border soft-primary-border flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-[var(--primary)]">Perfil Master ativo (Admin liberado)</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btn-sheet-open-admin" type="button" class="h-9 px-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Abrir Admin</button>
+              <button id="btn-sheet-lock-master" type="button" class="h-9 px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">Ocultar</button>
+            </div>
+          </div>
+        ` : `
+          <details class="pt-2 border-t border-[var(--card-border)]">
+            <summary class="text-xs font-semibold text-[var(--muted-foreground)] cursor-pointer select-none py-1">Acesso Administrativo Master (PIN)</summary>
+            <div class="pt-2 flex items-center gap-2">
+              <input id="input-sheet-master-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN Master" class="flex-1 h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] text-center tracking-widest" />
+              <button id="btn-sheet-unlock-master" type="button" class="h-11 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">Liberar</button>
+            </div>
+          </details>
+        `;
+        const bindMasterSheetControls = () => {
+          const pinIn = document.getElementById('input-sheet-master-pin');
+          const unlockBtn = document.getElementById('btn-sheet-unlock-master');
+          const doUnlock = () => {
+            const val = pinIn ? pinIn.value.trim() : '';
+            if (val !== state.masterAuth.pin) {
+              showToast('PIN Master incorreto.');
+              return;
+            }
+            state.accountRole = 'master';
+            state.masterAuth.unlocked = true;
+            state.activeTab = 'admin';
+            safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: true });
+            closeSheet();
+            render();
+            showToast('Conta Master desbloqueada! Aba Admin e Compartilhar liberados.');
+          };
+          if (unlockBtn) unlockBtn.addEventListener('click', doUnlock);
+          if (pinIn) pinIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') doUnlock(); });
+          const openAdmBtn = document.getElementById('btn-sheet-open-admin');
+          if (openAdmBtn) openAdmBtn.addEventListener('click', () => { closeSheet(); state.activeTab = 'admin'; render(); });
+          const lockAdmBtn = document.getElementById('btn-sheet-lock-master');
+          if (lockAdmBtn) lockAdmBtn.addEventListener('click', () => {
+            state.accountRole = 'user';
+            state.masterAuth.unlocked = false;
+            state.activeUserId = 'me';
+            if (state.activeTab === 'admin') state.activeTab = 'hoje';
+            safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
+            closeSheet();
+            render();
+            showToast('Modo Atleta ativado. Aba Admin ocultada.');
+          });
+        };
+
         if (!cu) {
           openSheet(`
             <div class="flex items-center justify-between gap-2">
@@ -4957,12 +5566,14 @@
               ${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Entrar com Google'}
             </button>
             ${installBtnHtml}
+            ${masterSheetHtml}
           `);
           document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
           const loginBtn = document.getElementById('btn-sheet-google-login');
           if (loginBtn) loginBtn.addEventListener('click', () => { closeSheet(); signInWithGoogle(); });
           const instBtn = document.getElementById('btn-sheet-install-pwa');
           if (instBtn) instBtn.addEventListener('click', () => { closeSheet(); triggerPwaInstall(); });
+          bindMasterSheetControls();
           return;
         }
 
@@ -5004,6 +5615,7 @@
               Sair da Conta
             </button>
           </div>
+          ${masterSheetHtml}
         `);
         document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
         const instBtn = document.getElementById('btn-sheet-install-pwa');
@@ -5015,6 +5627,7 @@
           closeSheet();
         });
         document.getElementById('btn-sheet-google-logout').addEventListener('click', signOutGoogle);
+        bindMasterSheetControls();
       }
 
       function buildAthleteCloudReport(u) {
@@ -5882,6 +6495,19 @@
       function openFinishWorkoutSheet(forcedWorkoutId) {
         const uid = getEffectiveUserId();
         const widOverride = (typeof forcedWorkoutId === 'string' && forcedWorkoutId.trim()) ? forcedWorkoutId.trim() : undefined;
+        if (hasUnloggedActiveWorkout(uid, widOverride)) {
+          openAbandonWorkoutModal({
+            title: 'Finalizar Treino sem Séries?',
+            message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+            confirmLabel: 'Abandonar Treino',
+            onConfirm: () => {
+              abandonActiveWorkout(uid);
+              state.activeTab = 'hoje';
+              render();
+            }
+          });
+          return;
+        }
         let draftNotes = '';
 
         function formatNowSavedAt() {
@@ -6226,15 +6852,316 @@
         showToast(`Extração ${filename} gerada!`);
       }
 
+      function hasUnloggedActiveWorkout(uid, forcedWorkoutId) {
+        const targetUid = uid || getEffectiveUserId();
+        const stats = computeUserStats(targetUid, forcedWorkoutId);
+        if (!stats || stats.isCardioWorkout) return false;
+        const cObj = normalizeCardioState(getCardioBucket(stats.log, false));
+        const cardioDone = Boolean(cObj.enabledInWorkout && cObj.done);
+        return stats.totalSets > 0 && stats.doneSets === 0 && !cardioDone;
+      }
+
+      function abandonActiveWorkout(uid) {
+        const targetUid = uid || getEffectiveUserId();
+        const log = getUserLog(targetUid);
+        if (!log) return;
+        log.clockRunning = false;
+        log.clockSeconds = 0;
+        log.finishedToday = false;
+        log.selectedExerciseIdx = 0;
+        state.restTimer.active = false;
+        state.restTimer.paused = false;
+        state.homeLoadedWorkoutId = '';
+        state.homeSelectedChoice = '';
+        state.homeCustomSubChoice = '';
+        if (log.workoutCardio && log.workoutCardio.enabledInWorkout && !log.workoutCardio.done) {
+          log.workoutCardio.enabledInWorkout = false;
+        }
+        if (state.cardioTimers && state.cardioTimers.workout) {
+          state.cardioTimers.workout.running = false;
+        }
+        saveActiveSession();
+        updateGlobalRestDock();
+      }
+
+      function openAbandonWorkoutModal(opts) {
+        const cfg = opts || {};
+        const title = cfg.title || 'Abandonar Treino sem Registros?';
+        const message = cfg.message || 'Deseja realmente abandonar o treino sem registrar nenhuma série?';
+        const confirmLabel = cfg.confirmLabel || 'Abandonar Treino';
+
+        openSheet(`
+          <div class="flex items-start justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-warning-bg text-[var(--warning)] border soft-warning-border">Proteção de Sessão</span>
+              <h2 class="text-base font-bold text-[var(--foreground)]">${escapeHtml(title)}</h2>
+            </div>
+            <button id="btn-close-sheet" type="button" class="w-11 h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold flex items-center justify-center shrink-0 cursor-pointer" aria-label="Fechar">✕</button>
+          </div>
+          <div class="p-3.5 rounded-2xl soft-warning-bg border soft-warning-border space-y-1.5">
+            <p class="text-sm font-bold text-[var(--foreground)] leading-snug">${escapeHtml(message)}</p>
+            <p class="text-xs text-[var(--muted-foreground)]">Nenhuma repetição ou série foi marcada ainda. Continue treinando para registrar ou confirme se deseja descartar esta sessão.</p>
+          </div>
+          <div class="space-y-2 pt-1">
+            <button id="btn-abandon-keep" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+              Continuar Treinando
+            </button>
+            <button id="btn-abandon-confirm" type="button" class="w-full h-11 rounded-xl soft-error-bg border border-[var(--border)] text-[var(--error)] text-xs font-bold cursor-pointer">
+              ${escapeHtml(confirmLabel)}
+            </button>
+          </div>
+        `);
+
+        const handleCancel = () => {
+          closeSheet();
+          if (typeof cfg.onCancel === 'function') cfg.onCancel();
+        };
+        document.getElementById('btn-close-sheet').addEventListener('click', handleCancel);
+        document.getElementById('btn-abandon-keep').addEventListener('click', handleCancel);
+        document.getElementById('btn-abandon-confirm').addEventListener('click', () => {
+          closeSheet();
+          if (typeof cfg.onConfirm === 'function') cfg.onConfirm();
+          showToast('Sessão descartada sem salvar treino vazio.');
+        });
+      }
+
+      // -------------------- TAB: PERSONALIZAR (ACESSO UNIVERSAL — TEMAS, CORES, SONS, HÁPTICO & LED/FLASH) --------------------
+      function renderPersonalizar() {
+        const { modeObj, useDark, surface, accent, pair } = resolveActiveThemeTokens();
+        const intensityMeta = VISUAL_INTENSITY_META[state.alertPrefs.visualIntensity] || VISUAL_INTENSITY_META.standard;
+        const toneMeta = ALERT_TONE_META[state.alertPrefs.soundTone] || ALERT_TONE_META.biptonal;
+        const textRatio = getWcagContrastRatio(surface.vars['--foreground'], surface.vars['--card']);
+        const accentTextRatio = getWcagContrastRatio(pair[2], surface.vars['--card']);
+        const ctaRatio = getWcagContrastRatio(pair[0], pair[1]);
+        const bText = getWcagBadge(textRatio);
+        const bAccent = getWcagBadge(accentTextRatio);
+        const bCta = getWcagBadge(ctaRatio);
+
+        const themesHtml = Object.entries(SURFACE_THEMES).map(([id, t]) => {
+          const active = state.themeMode === id;
+          const swatchBg = id === 'system' ? '#1e293b' : (t.vars['--background'] || '#0f0f10');
+          const swatchCard = id === 'system' ? '#f8fafc' : (t.vars['--card'] || '#161618');
+          return `
+            <button data-pers-theme="${id}" type="button" class="min-h-[44px] p-3 rounded-xl border text-left space-y-1 min-w-0 cursor-pointer ${
+              active ? 'soft-primary-bg border-2 soft-primary-border' : 'bg-[var(--content)] border-[var(--card-border)]'
+            }">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1 shrink-0" aria-hidden="true">
+                  <span class="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style="background-color: ${swatchBg}"></span>
+                  <span class="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style="background-color: ${swatchCard}"></span>
+                </div>
+                ${active ? '<span class="text-xs font-bold text-[var(--primary)]">✓ Ativo</span>' : ''}
+              </div>
+              <p class="text-xs font-bold text-[var(--foreground)] leading-tight">${t.label}</p>
+              <p class="text-xs text-[var(--muted-foreground)] leading-snug">${t.desc}</p>
+            </button>
+          `;
+        }).join('');
+
+        const accentsHtml = Object.entries(ACCENT_PRESETS).map(([id, a]) => {
+          const active = state.accentColor === id;
+          return `
+            <button data-pers-accent="${id}" type="button" class="min-h-[48px] p-2.5 rounded-xl border flex items-center justify-between gap-2 min-w-0 cursor-pointer ${
+              active ? 'soft-primary-bg border-2 soft-primary-border' : 'bg-[var(--content)] border-[var(--card-border)]'
+            }">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-5 h-5 rounded-full border border-[var(--border)] shrink-0" style="background-color: ${a.swatch}"></span>
+                <span class="text-xs font-semibold text-left leading-tight">${a.label}</span>
+              </div>
+              ${active ? '<span class="text-xs font-bold text-[var(--primary)] shrink-0">✓</span>' : ''}
+            </button>
+          `;
+        }).join('');
+
+        const tonesHtml = Object.entries(ALERT_TONE_META).map(([id, tm]) => {
+          const active = state.alertPrefs.soundTone === id;
+          return `
+            <button data-pers-tone="${id}" type="button" class="min-h-[48px] p-2.5 rounded-xl border text-left space-y-0.5 cursor-pointer ${
+              active ? 'soft-primary-bg border-2 soft-primary-border' : 'bg-[var(--content)] border-[var(--card-border)]'
+            }">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-bold text-[var(--foreground)]">${tm.label}</span>
+                ${active ? '<span class="text-xs font-bold text-[var(--primary)]">✓</span>' : ''}
+              </div>
+              <p class="text-xs text-[var(--muted-foreground)] leading-snug">${tm.desc}</p>
+            </button>
+          `;
+        }).join('');
+
+        const intensityHtml = Object.entries(VISUAL_INTENSITY_META).map(([id, im]) => {
+          const active = state.alertPrefs.visualIntensity === id;
+          return `
+            <button data-pers-intensity="${id}" type="button" class="h-11 px-2 rounded-xl border text-xs font-bold cursor-pointer ${
+              active ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--content)] border-[var(--card-border)] text-[var(--foreground)]'
+            }">${im.label.split(' ')[0]}</button>
+          `;
+        }).join('');
+
+        return `
+          <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div class="space-y-0.5 min-w-0">
+                <span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)] border soft-primary-border">Acesso Universal • Todos os Usuários</span>
+                <h1 class="text-lg font-bold text-[var(--foreground)]">Personalizar Experiência</h1>
+                <p class="text-xs text-[var(--muted-foreground)]">Cores, áudio pós-série, explosão do logotipo e LED/flash sincronizados entre Musculação e Cardio.</p>
+              </div>
+            </div>
+
+            <!-- Live Token Preview synced with --accent-color, --bg-surface & --alert-glow -->
+            <div class="p-3 rounded-2xl bg-[var(--background)] border space-y-2.5 transition-all" style="border-color: var(--accent-color); box-shadow: 0 0 18px var(--alert-glow);">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-xs font-bold text-[var(--foreground)]">Live Preview • ${useDark ? 'Escuro' : 'Claro'}</span>
+                <div class="flex items-center gap-1">
+                  <span class="text-xs font-bold px-2 py-0.5 rounded-md pr-accent-badge">PR!</span>
+                  <span class="text-xs font-bold px-2 py-0.5 rounded-md soft-primary-bg text-[var(--primary)] border soft-primary-border">✓ Série OK</span>
+                </div>
+              </div>
+              <div class="p-2.5 rounded-xl border border-[var(--card-border)] flex items-center justify-between gap-2" style="background-color: var(--bg-surface);">
+                <div class="min-w-0 flex-1 space-y-1.5">
+                  <p class="text-xs font-bold text-[var(--foreground)] truncate">${modeObj.label} • ${accent.label}</p>
+                  <div class="w-full h-2 rounded-full bg-[var(--content)] overflow-hidden">
+                    <div class="h-full bg-[var(--primary)] rounded-full" style="width: 82%"></div>
+                  </div>
+                </div>
+                <span class="shrink-0 h-8 px-3 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold flex items-center">CTA</span>
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 text-center">
+                <div class="p-1.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)]">
+                  <p class="text-xs text-[var(--muted-foreground)]">Texto</p>
+                  <p class="text-xs font-bold tabular-nums">${textRatio}:1 <span class="px-1 rounded ${bText.cls}">${bText.level}</span></p>
+                </div>
+                <div class="p-1.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)]">
+                  <p class="text-xs text-[var(--muted-foreground)]">Destaque</p>
+                  <p class="text-xs font-bold tabular-nums">${accentTextRatio}:1 <span class="px-1 rounded ${bAccent.cls}">${bAccent.level}</span></p>
+                </div>
+                <div class="p-1.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)]">
+                  <p class="text-xs text-[var(--muted-foreground)]">Botão CTA</p>
+                  <p class="text-xs font-bold tabular-nums">${ctaRatio}:1 <span class="px-1 rounded ${bCta.cls}">${bCta.level}</span></p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3">
+            <h2 class="text-sm font-bold text-[var(--foreground)]">1. Temas &amp; Cor de Destaque</h2>
+            <div class="space-y-1.5">
+              <p class="text-xs font-semibold text-[var(--muted-foreground)]">Modo de Exibição</p>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${themesHtml}</div>
+            </div>
+            <div class="space-y-1.5">
+              <p class="text-xs font-semibold text-[var(--muted-foreground)]">Paleta de Destaque (Live Preview + WCAG AA/AAA)</p>
+              <div class="grid grid-cols-2 gap-2">${accentsHtml}</div>
+            </div>
+          </section>
+
+          <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <h2 class="text-sm font-bold text-[var(--foreground)]">2. Sons &amp; Vibração Háptica</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Disparo no fim de cada série, descanso e intervalos de Cardio</p>
+              </div>
+              <button id="btn-preview-sound" type="button" class="shrink-0 h-11 px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer">
+                ▶ Preview
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">${tonesHtml}</div>
+            <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <label for="input-sound-volume" class="font-bold text-[var(--foreground)]">Volume do Alerta (${toneMeta.label})</label>
+                <span id="pers-volume-label" class="font-bold tabular-nums text-[var(--primary)]">${state.alertPrefs.soundVolume}%</span>
+              </div>
+              <input id="input-sound-volume" type="range" min="0" max="100" step="5" value="${state.alertPrefs.soundVolume}" class="w-full h-8 accent-[var(--primary)] cursor-pointer" />
+            </div>
+            <button id="btn-toggle-haptic" type="button" class="w-full h-11 px-3 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between text-xs font-bold cursor-pointer">
+              <span>Vibração Háptica ao concluir / descansar</span>
+              <span class="px-2 py-0.5 rounded-md ${state.alertPrefs.hapticEnabled ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]'}">${state.alertPrefs.hapticEnabled ? 'ATIVADO' : 'DESATIVADO'}</span>
+            </button>
+          </section>
+
+          <section class="bg-[var(--card)] circuit-card border border-[var(--border)] rounded-2xl p-4 space-y-3">
+            <div>
+              <h2 class="text-sm font-bold text-[var(--foreground)]">3. Alertas Visuais, Logotipo &amp; LED/Flash</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">${intensityMeta.desc}</p>
+            </div>
+            <div class="grid grid-cols-3 gap-2">${intensityHtml}</div>
+            <div class="space-y-2">
+              <button id="btn-toggle-logo-explosion" type="button" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-left cursor-pointer">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[var(--foreground)]">Explosão do Logotipo Automate Gym</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">Sobreposição animada na cor ativa sem bloquear toques</p>
+                </div>
+                <span class="shrink-0 text-xs font-bold px-2 py-0.5 rounded-md ${state.alertPrefs.logoExplosionEnabled ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]'}">${state.alertPrefs.logoExplosionEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button id="btn-toggle-led-flash" type="button" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-left cursor-pointer">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[var(--foreground)]">Pulso LED / Flash de Tela Universal</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">Flash luminoso imediato em qualquer smartphone</p>
+                </div>
+                <span class="shrink-0 text-xs font-bold px-2 py-0.5 rounded-md ${state.alertPrefs.ledFlashEnabled ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]'}">${state.alertPrefs.ledFlashEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button id="btn-toggle-camera-torch" type="button" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-left cursor-pointer">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-[var(--foreground)]">Flash LED da Câmera (Torch API)</p>
+                  <p class="text-xs text-[var(--muted-foreground)]">Pisca a lanterna traseira (quando suportado pelo navegador)</p>
+                </div>
+                <span class="shrink-0 text-xs font-bold px-2 py-0.5 rounded-md ${state.alertPrefs.cameraTorchEnabled ? 'soft-success-bg text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted-foreground)]'}">${state.alertPrefs.cameraTorchEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+            <button id="btn-pers-test-all" type="button" class="w-full h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer">
+              ⚡ Testar Alerta Completo (Som + Logo + Flash)
+            </button>
+            <button id="btn-pers-reset" type="button" class="w-full h-11 rounded-xl bg-[var(--content)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] cursor-pointer">
+              Restaurar Padrão Oficial Automate Team Gym
+            </button>
+          </section>
+        `;
+      }
+
       // -------------------- EVENT BINDING --------------------
       function bindEvents() {
         const accBtn = document.getElementById('btn-header-account');
         if (accBtn) accBtn.onclick = openAccountSheet;
         document.getElementById('btn-header-share').onclick = openShareSheet;
-        document.getElementById('btn-header-theme').onclick = openThemeSheet;
+        document.getElementById('btn-header-theme').onclick = () => {
+          state.activeTab = 'personalizar';
+          render();
+        };
 
         document.querySelectorAll('.nav-btn').forEach((btn) => {
-          btn.onclick = () => { state.activeTab = btn.dataset.tab; render(); };
+          btn.onclick = () => {
+            const targetTab = btn.dataset.tab;
+            if (targetTab === 'admin' && state.accountRole !== 'master') {
+              state.activeTab = 'hoje';
+              render();
+              showToast('Acesso restrito ao Master. Redirecionado para Hoje.');
+              return;
+            }
+            const curUid = getEffectiveUserId();
+            const curLog = getUserLog(curUid);
+            if (
+              state.activeTab === 'treinar' &&
+              targetTab !== 'treinar' &&
+              (targetTab === 'hoje' || targetTab === 'admin') &&
+              curLog && curLog.clockRunning && !curLog.finishedToday &&
+              hasUnloggedActiveWorkout(curUid)
+            ) {
+              openAbandonWorkoutModal({
+                title: 'Sair do Treino Ativo?',
+                message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                confirmLabel: 'Abandonar e Sair',
+                onConfirm: () => {
+                  abandonActiveWorkout(curUid);
+                  state.activeTab = targetTab;
+                  render();
+                }
+              });
+              return;
+            }
+            state.activeTab = targetTab;
+            render();
+          };
         });
 
         if (state.activeTab === 'hoje') {
@@ -6261,29 +7188,45 @@
           const wSel = document.getElementById('home-workout-selector');
           if (wSel) wSel.onchange = (e) => {
             const val = e.target.value;
-            state.homeSelectedChoice = val;
-            if (!val) {
-              state.homeLoadedWorkoutId = '';
-              state.homeCustomSubChoice = '';
-            } else if (val === 'custom') {
-              state.homeCustomSubChoice = '';
-              state.homeLoadedWorkoutId = '';
-            } else if (val === 'CARDIO') {
-              state.homeLoadedWorkoutId = 'CARDIO';
-              state.homeCustomSubChoice = '';
-              log.activeWorkoutId = 'CARDIO';
-              log.activeBlock = 'cardio';
-              saveActiveSession();
-              showToast('Dia Só de Cardio carregado!');
-            } else {
-              state.homeLoadedWorkoutId = val;
-              log.activeWorkoutId = val;
-              log.activeBlock = state.workouts[val].block;
-              log.selectedExerciseIdx = 0;
-              saveActiveSession();
-              showToast(`${state.workouts[val].name} — Ordem Oficial carregada!`);
+            const applyChoice = () => {
+              state.homeSelectedChoice = val;
+              if (!val) {
+                state.homeLoadedWorkoutId = '';
+                state.homeCustomSubChoice = '';
+              } else if (val === 'custom') {
+                state.homeCustomSubChoice = '';
+                state.homeLoadedWorkoutId = '';
+              } else if (val === 'CARDIO') {
+                state.homeLoadedWorkoutId = 'CARDIO';
+                state.homeCustomSubChoice = '';
+                log.activeWorkoutId = 'CARDIO';
+                log.activeBlock = 'cardio';
+                saveActiveSession();
+                showToast('Dia Só de Cardio carregado!');
+              } else {
+                state.homeLoadedWorkoutId = val;
+                log.activeWorkoutId = val;
+                log.activeBlock = state.workouts[val].block;
+                log.selectedExerciseIdx = 0;
+                saveActiveSession();
+                showToast(`${state.workouts[val].name} — Ordem Oficial carregada!`);
+              }
+              render();
+            };
+            if (val !== state.homeLoadedWorkoutId && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+              openAbandonWorkoutModal({
+                title: 'Abandonar Treino em Andamento?',
+                message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                confirmLabel: 'Abandonar e Trocar',
+                onCancel: () => render(),
+                onConfirm: () => {
+                  abandonActiveWorkout(uid);
+                  applyChoice();
+                }
+              });
+              return;
             }
-            render();
+            applyChoice();
           };
 
           document.querySelectorAll('[data-home-custom]').forEach((btn) => {
@@ -6352,31 +7295,61 @@
           document.querySelectorAll('[data-select-block]').forEach((btn) => {
             btn.onclick = () => {
               const bId = btn.dataset.selectBlock;
-              log.activeBlock = bId;
-              if (bId === 'cardio') {
-                log.activeWorkoutId = 'CARDIO';
+              const applyBlock = () => {
+                log.activeBlock = bId;
+                if (bId === 'cardio') {
+                  log.activeWorkoutId = 'CARDIO';
+                  saveActiveSession();
+                  render();
+                  return;
+                }
+                const firstInBlock = Object.values(state.workouts).find((w) => w.block === bId);
+                if (firstInBlock && (log.activeWorkoutId === 'CUSTOM' || log.activeWorkoutId === 'CARDIO' || !state.workouts[log.activeWorkoutId] || state.workouts[log.activeWorkoutId].block !== bId)) {
+                  log.activeWorkoutId = firstInBlock.id;
+                  log.selectedExerciseIdx = 0;
+                }
                 saveActiveSession();
                 render();
+              };
+              if (bId !== log.activeBlock && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+                openAbandonWorkoutModal({
+                  title: 'Trocar de Treino?',
+                  message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                  confirmLabel: 'Abandonar e Trocar',
+                  onConfirm: () => {
+                    abandonActiveWorkout(uid);
+                    applyBlock();
+                  }
+                });
                 return;
               }
-              const firstInBlock = Object.values(state.workouts).find((w) => w.block === bId);
-              if (firstInBlock && (log.activeWorkoutId === 'CUSTOM' || log.activeWorkoutId === 'CARDIO' || !state.workouts[log.activeWorkoutId] || state.workouts[log.activeWorkoutId].block !== bId)) {
-                log.activeWorkoutId = firstInBlock.id;
-                log.selectedExerciseIdx = 0;
-              }
-              saveActiveSession();
-              render();
+              applyBlock();
             };
           });
 
           document.querySelectorAll('[data-select-workout]').forEach((btn) => {
             btn.onclick = () => {
               const wid = btn.dataset.selectWorkout;
-              log.activeWorkoutId = wid;
-              log.activeBlock = wid === 'CUSTOM' ? 'custom' : (wid === 'CARDIO' ? 'cardio' : state.workouts[wid].block);
-              log.selectedExerciseIdx = 0;
-              saveActiveSession();
-              render();
+              const applyWid = () => {
+                log.activeWorkoutId = wid;
+                log.activeBlock = wid === 'CUSTOM' ? 'custom' : (wid === 'CARDIO' ? 'cardio' : state.workouts[wid].block);
+                log.selectedExerciseIdx = 0;
+                saveActiveSession();
+                render();
+              };
+              if (wid !== log.activeWorkoutId && log.clockRunning && !log.finishedToday && hasUnloggedActiveWorkout(uid)) {
+                openAbandonWorkoutModal({
+                  title: 'Trocar de Treino?',
+                  message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                  confirmLabel: 'Abandonar e Trocar',
+                  onConfirm: () => {
+                    abandonActiveWorkout(uid);
+                    applyWid();
+                  }
+                });
+                return;
+              }
+              applyWid();
             };
           });
 
@@ -6532,8 +7505,13 @@
               if (s.done) {
                 if (!log.clockRunning && !log.finishedToday) log.clockRunning = true;
                 const hitPR = isSetPR(ex, s);
-                triggerHaptic(hitPR ? [35, 45, 70] : 25);
                 const timerMsg = startRestTimerForSet(ex, s, sIdx);
+                triggerWorkoutAlert({
+                  type: 'set_done',
+                  isPR: hitPR,
+                  badge: hitPR ? 'NOVO PR!' : `SÉRIE #${sIdx + 1}`,
+                  hapticPattern: hitPR ? [35, 45, 70] : 28
+                });
                 showToast(hitPR ? `Novo PR em ${ex.shortName}! • ${timerMsg}` : `Série #${sIdx + 1} concluída • ${timerMsg}`);
               } else {
                 triggerHaptic(12);
@@ -6598,7 +7576,29 @@
           if (nextEx) nextEx.onclick = () => { log.selectedExerciseIdx = (log.selectedExerciseIdx + 1) % userWorkoutData.exercises.length; render(); };
 
           const finBtn = document.getElementById('btn-finish-workout');
-          if (finBtn) finBtn.onclick = openFinishWorkoutSheet;
+          if (finBtn) finBtn.onclick = () => openFinishWorkoutSheet();
+
+          const exitBtn = document.getElementById('btn-exit-workout');
+          if (exitBtn) exitBtn.onclick = () => {
+            if (hasUnloggedActiveWorkout(uid)) {
+              openAbandonWorkoutModal({
+                title: 'Sair do Treino Ativo?',
+                message: 'Deseja realmente abandonar o treino sem registrar nenhuma série?',
+                confirmLabel: 'Abandonar e Sair',
+                onConfirm: () => {
+                  abandonActiveWorkout(uid);
+                  state.activeTab = 'hoje';
+                  render();
+                }
+              });
+              return;
+            }
+            log.clockRunning = false;
+            saveActiveSession();
+            state.activeTab = 'hoje';
+            render();
+            showToast('Treino pausado e salvo na sessão de hoje.');
+          };
         }
 
         if (state.activeTab === 'historico') {
@@ -6633,6 +7633,138 @@
           if (fbShareBtn) fbShareBtn.onclick = shareExportFileFallback;
         }
 
+        if (state.activeTab === 'personalizar') {
+          document.querySelectorAll('[data-pers-theme]').forEach((btn) => {
+            btn.onclick = () => {
+              state.themeMode = btn.dataset.persTheme;
+              state.savedThemeMode = state.themeMode;
+              saveVisualPrefs();
+              applyThemeTokens();
+              triggerHaptic(12);
+              render();
+            };
+          });
+
+          document.querySelectorAll('[data-pers-accent]').forEach((btn) => {
+            btn.onclick = () => {
+              state.accentColor = btn.dataset.persAccent;
+              state.savedAccentColor = state.accentColor;
+              saveVisualPrefs();
+              applyThemeTokens();
+              triggerHaptic(12);
+              render();
+            };
+          });
+
+          document.querySelectorAll('[data-pers-tone]').forEach((btn) => {
+            btn.onclick = () => {
+              state.alertPrefs.soundTone = btn.dataset.persTone;
+              saveAlertPrefs();
+              triggerHaptic(12);
+              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone);
+              render();
+            };
+          });
+
+          const prevSoundBtn = document.getElementById('btn-preview-sound');
+          if (prevSoundBtn) prevSoundBtn.onclick = () => {
+            if (state.alertPrefs.soundTone === 'mute') {
+              showToast('Timbre está em Mudo. Escolha Biptonal, Pulso Suave ou Sino de Academia para ouvir.');
+              return;
+            }
+            playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume);
+            triggerHaptic(18);
+            const tMeta = ALERT_TONE_META[state.alertPrefs.soundTone] || ALERT_TONE_META.biptonal;
+            showToast(`▶ Tocando preview: ${tMeta.label} (${state.alertPrefs.soundVolume}%)`);
+          };
+
+          const volSlider = document.getElementById('input-sound-volume');
+          if (volSlider) {
+            volSlider.oninput = (e) => {
+              const v = Math.min(100, Math.max(0, Math.round(Number(e.target.value))));
+              state.alertPrefs.soundVolume = v;
+              const lbl = document.getElementById('pers-volume-label');
+              if (lbl) lbl.textContent = v + '%';
+              saveAlertPrefs();
+            };
+            volSlider.onchange = () => {
+              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume);
+              render();
+            };
+          }
+
+          const hapticToggle = document.getElementById('btn-toggle-haptic');
+          if (hapticToggle) hapticToggle.onclick = () => {
+            state.alertPrefs.hapticEnabled = !state.alertPrefs.hapticEnabled;
+            saveAlertPrefs();
+            if (state.alertPrefs.hapticEnabled) triggerHaptic([35, 30, 35]);
+            render();
+            showToast(state.alertPrefs.hapticEnabled ? 'Vibração háptica ativada.' : 'Vibração háptica desativada.');
+          };
+
+          document.querySelectorAll('[data-pers-intensity]').forEach((btn) => {
+            btn.onclick = () => {
+              state.alertPrefs.visualIntensity = btn.dataset.persIntensity;
+              saveAlertPrefs();
+              applyThemeTokens();
+              triggerHaptic(15);
+              render();
+            };
+          });
+
+          const logoToggle = document.getElementById('btn-toggle-logo-explosion');
+          if (logoToggle) logoToggle.onclick = () => {
+            state.alertPrefs.logoExplosionEnabled = !state.alertPrefs.logoExplosionEnabled;
+            saveAlertPrefs();
+            render();
+            if (state.alertPrefs.logoExplosionEnabled) triggerLogoExplosion({ badge: 'EXPLOSÃO ATIVA', force: true });
+          };
+
+          const flashToggle = document.getElementById('btn-toggle-led-flash');
+          if (flashToggle) flashToggle.onclick = () => {
+            state.alertPrefs.ledFlashEnabled = !state.alertPrefs.ledFlashEnabled;
+            saveAlertPrefs();
+            render();
+            if (state.alertPrefs.ledFlashEnabled) triggerScreenOrTorchFlash({ force: true, tryTorch: false });
+          };
+
+          const torchToggle = document.getElementById('btn-toggle-camera-torch');
+          if (torchToggle) torchToggle.onclick = () => {
+            state.alertPrefs.cameraTorchEnabled = !state.alertPrefs.cameraTorchEnabled;
+            saveAlertPrefs();
+            render();
+            showToast(state.alertPrefs.cameraTorchEnabled ? 'Pulso LED Torch da câmera ativado (quando suportado).' : 'Pulso LED Torch da câmera desativado (mantido Flash de Tela).');
+          };
+
+          const testAllBtn = document.getElementById('btn-pers-test-all');
+          if (testAllBtn) testAllBtn.onclick = () => {
+            triggerWorkoutAlert({ type: 'preview', badge: 'ALERTA ATIVO!', force: true });
+            showToast('⚡ Alerta completo disparado (Som + Logo + Flash + Háptico)!');
+          };
+
+          const persResetBtn = document.getElementById('btn-pers-reset');
+          if (persResetBtn) persResetBtn.onclick = () => {
+            state.themeMode = 'dark';
+            state.accentColor = 'crimson';
+            state.savedThemeMode = 'dark';
+            state.savedAccentColor = 'crimson';
+            state.alertPrefs = {
+              soundTone: 'biptonal',
+              soundVolume: 80,
+              hapticEnabled: true,
+              visualIntensity: 'standard',
+              logoExplosionEnabled: true,
+              ledFlashEnabled: true,
+              cameraTorchEnabled: false
+            };
+            saveVisualPrefs();
+            saveAlertPrefs();
+            applyThemeTokens();
+            render();
+            showToast('Padrão oficial Automate Team Gym restaurado!');
+          };
+        }
+
         if (state.activeTab === 'admin') {
           const adminGoogleBtn = document.getElementById('btn-admin-google-master');
           if (adminGoogleBtn) adminGoogleBtn.onclick = signInWithGoogle;
@@ -6665,9 +7797,10 @@
             state.accountRole = 'user';
             state.masterAuth.unlocked = false;
             state.activeUserId = 'me';
+            state.activeTab = 'hoje';
             safeWriteStorage(STORAGE_KEYS.master, { pin: state.masterAuth.pin, unlocked: false });
             render();
-            showToast('Modo Atleta ativado. Botão Compartilhar ocultado.');
+            showToast('Modo Atleta ativado. Aba Admin e Compartilhar ocultados.');
           };
 
           const savePinBtn = document.getElementById('btn-save-master-pin');
@@ -6729,11 +7862,29 @@
         }
       }
 
+      function getEffectiveActiveTab() {
+        const validTabs = ['hoje', 'treinar', 'historico', 'personalizar', 'admin'];
+        if (!validTabs.includes(state.activeTab)) return 'hoje';
+        if (state.activeTab === 'admin' && state.accountRole !== 'master') {
+          return 'hoje';
+        }
+        return state.activeTab;
+      }
+
       function render() {
+        const prevTab = state.activeTab;
+        const safeTab = getEffectiveActiveTab();
+        if (safeTab !== prevTab) {
+          state.activeTab = safeTab;
+          if (prevTab === 'admin' && state.accountRole !== 'master') {
+            showToast('Acesso restrito ao Master. Redirecionado para Hoje.');
+          }
+        }
         updateHeader();
         if (state.activeTab === 'hoje') mainEl.innerHTML = renderDashboard();
         else if (state.activeTab === 'treinar') mainEl.innerHTML = renderTreinar();
         else if (state.activeTab === 'historico') mainEl.innerHTML = renderHistorico();
+        else if (state.activeTab === 'personalizar') mainEl.innerHTML = renderPersonalizar();
         else mainEl.innerHTML = renderAdmin();
         bindEvents();
         updateGlobalRestDock();
