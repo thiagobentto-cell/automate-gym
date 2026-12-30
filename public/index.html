@@ -92,23 +92,23 @@
       72% { opacity: 0.85; }
       100% { opacity: 0; }
     }
-    .animate-logo-explode { animation: logoExplodeCore 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-    .animate-ring-explode { animation: logoExplodeRing 0.9s ease-out forwards; }
-    .animate-screen-flash { animation: screenFlashFade 0.55s ease-out forwards; }
+    .animate-logo-explode { animation: logoExplodeCore 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .animate-ring-explode { animation: logoExplodeRing 0.74s ease-out forwards; }
+    .animate-screen-flash { animation: screenFlashFade 0.50s ease-out forwards; }
     @keyframes logoParticleBurst {
       0% { opacity: 1; transform: translate(0, 0) scale(1); }
       75% { opacity: 0.92; transform: translate(var(--px, 0px), var(--py, -48px)) scale(1.15); }
       100% { opacity: 0; transform: translate(var(--px, 0px), var(--py, -64px)) scale(0.2); }
     }
     .animate-particle-burst {
-      animation: logoParticleBurst 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: logoParticleBurst 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     @keyframes borderAlertPulse {
       0%, 100% { box-shadow: inset 0 0 0 3px var(--primary), 0 0 18px var(--alert-glow, var(--primary)); }
       50% { box-shadow: inset 0 0 0 6px var(--primary), 0 0 36px var(--alert-glow, var(--primary)); }
     }
     .alarm-loop-active {
-      animation: borderAlertPulse 0.9s ease-in-out infinite;
+      animation: borderAlertPulse 0.55s ease-in-out infinite;
     }
     .hero-emblem-aura {
       background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--primary) 26%, transparent) 0%, color-mix(in srgb, var(--circuit-deep, #481018) 35%, transparent) 42%, transparent 74%);
@@ -465,9 +465,10 @@
       };
 
       const ALERT_TONE_META = {
-        biptonal:   { label: 'Biptonal',         desc: 'Dois bipes firmes e claros para ambiente de academia' },
-        soft_pulse: { label: 'Pulso Suave',      desc: 'Acorde limpo e discreto sem estridência' },
-        gym_bell:   { label: 'Sino de Academia', desc: 'Ressonância metálica estilo sineta/box' },
+        biptonal:   { label: 'Biptonal',         desc: 'Toques firmes e alternados que cortam o som ambiente' },
+        soft_pulse: { label: 'Pulso Suave',      desc: 'Acorde ascendente nítido sem estridência' },
+        gym_bell:   { label: 'Sino de Academia', desc: 'Ressonância metálica dupla estilo sineta/box' },
+        siren:      { label: 'Sirene',           desc: 'Varredura contínua alta e insistente (máxima urgência)' },
         mute:       { label: 'Mudo',             desc: 'Sem áudio (apenas alerta visual, flash e háptico)' }
       };
 
@@ -788,7 +789,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.7.0-login',
+          version: 'v1.7.1-alarm',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -848,7 +849,7 @@
         },
         alertPrefs: {
           soundTone: 'biptonal',
-          soundVolume: 80,
+          soundVolume: 100,
           hapticEnabled: true,
           visualIntensity: 'standard',
           logoExplosionEnabled: true,
@@ -2512,6 +2513,7 @@
       }
 
       let sharedAudioCtx = null;
+      let sharedAudioComp = null;
       let logoExplodeTimer = null;
       let screenFlashTimer = null;
 
@@ -2519,7 +2521,10 @@
         try {
           const AudioCtx = (typeof window !== 'undefined') ? (window.AudioContext || window.webkitAudioContext) : null;
           if (!AudioCtx) return null;
-          if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+          if (!sharedAudioCtx) {
+            sharedAudioCtx = new AudioCtx();
+            sharedAudioComp = null;
+          }
           if (sharedAudioCtx.state === 'suspended' && typeof sharedAudioCtx.resume === 'function') {
             sharedAudioCtx.resume().catch(() => {});
           }
@@ -2529,39 +2534,110 @@
         }
       }
 
-      function playAlertTone(overrideTone, overrideVolume) {
+      function getAlertAudioDestination(ctx) {
+        if (ctx && typeof ctx.createDynamicsCompressor === 'function') {
+          if (!sharedAudioComp) {
+            sharedAudioComp = ctx.createDynamicsCompressor();
+            sharedAudioComp.threshold.setValueAtTime(-16, ctx.currentTime);
+            sharedAudioComp.knee.setValueAtTime(10, ctx.currentTime);
+            sharedAudioComp.ratio.setValueAtTime(8, ctx.currentTime);
+            sharedAudioComp.attack.setValueAtTime(0.002, ctx.currentTime);
+            sharedAudioComp.release.setValueAtTime(0.12, ctx.currentTime);
+            sharedAudioComp.connect(ctx.destination);
+          }
+          return sharedAudioComp;
+        }
+        return ctx.destination;
+      }
+
+      function playAlertTone(overrideTone, overrideVolume, opts) {
+        const cfg = opts || {};
+        const isInsistent = Boolean(cfg.insistent);
         const tone = overrideTone || state.alertPrefs.soundTone;
         const volPct = (overrideVolume !== undefined) ? Number(overrideVolume) : Number(state.alertPrefs.soundVolume);
         if (tone === 'mute' || !Number.isFinite(volPct) || volPct <= 0) return false;
-        const gainPeak = Math.min(0.45, Math.max(0.02, (volPct / 100) * 0.36));
+        const gainPeak = Math.min(0.95, Math.max(0.05, (volPct / 100) * 0.92));
         const ctx = getAlertAudioContext();
         if (!ctx) return false;
         try {
           const now = ctx.currentTime;
+          const dest = getAlertAudioDestination(ctx);
           const scheduleNote = (freq, startOffset, dur, type, volMul) => {
             const osc = ctx.createOscillator();
             const g = ctx.createGain();
-            osc.type = type || 'triangle';
+            osc.type = type || 'square';
             osc.frequency.setValueAtTime(freq, now + startOffset);
             g.gain.setValueAtTime(0.0001, now + startOffset);
-            g.gain.exponentialRampToValueAtTime(gainPeak * (volMul || 1), now + startOffset + 0.015);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+            if (typeof g.gain.exponentialRampToValueAtTime === 'function') {
+              g.gain.exponentialRampToValueAtTime(Math.max(0.002, gainPeak * (volMul || 1)), now + startOffset + 0.008);
+              g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+            }
             osc.connect(g);
-            g.connect(ctx.destination);
+            g.connect(dest);
             osc.start(now + startOffset);
             osc.stop(now + startOffset + dur + 0.02);
           };
 
           if (tone === 'biptonal') {
-            scheduleNote(880, 0, 0.12, 'triangle', 0.9);
-            scheduleNote(1174.66, 0.14, 0.18, 'triangle', 1.0);
+            if (isInsistent) {
+              const hits = [
+                [987.77, 0.00, 0.13],
+                [1479.98, 0.16, 0.13],
+                [987.77, 0.33, 0.13],
+                [1479.98, 0.50, 0.17]
+              ];
+              hits.forEach(([f, off, dur]) => {
+                scheduleNote(f, off, dur, 'square', 0.72);
+                scheduleNote(f * 0.5, off, dur, 'sawtooth', 0.42);
+              });
+            } else {
+              scheduleNote(987.77, 0, 0.12, 'square', 0.65);
+              scheduleNote(1479.98, 0.13, 0.18, 'triangle', 0.85);
+            }
           } else if (tone === 'soft_pulse') {
-            scheduleNote(523.25, 0, 0.24, 'sine', 0.75);
-            scheduleNote(659.25, 0.05, 0.26, 'sine', 0.65);
+            if (isInsistent) {
+              [[659.25, 0.00], [880, 0.19], [1174.66, 0.38]].forEach(([f, off]) => {
+                scheduleNote(f, off, 0.17, 'triangle', 0.95);
+                scheduleNote(f * 2, off, 0.15, 'sine', 0.45);
+              });
+            } else {
+              scheduleNote(659.25, 0, 0.20, 'triangle', 0.80);
+              scheduleNote(880, 0.06, 0.22, 'sine', 0.65);
+            }
           } else if (tone === 'gym_bell') {
-            scheduleNote(1046.5, 0, 0.42, 'sine', 1.0);
-            scheduleNote(1567.98, 0, 0.34, 'triangle', 0.5);
-            scheduleNote(2093, 0, 0.24, 'sine', 0.3);
+            const strikes = isInsistent ? [0.00, 0.34] : [0.00];
+            strikes.forEach((off) => {
+              scheduleNote(1046.5, off, 0.30, 'triangle', 0.95);
+              scheduleNote(1567.98, off, 0.28, 'square', 0.55);
+              scheduleNote(2093, off, 0.24, 'sine', 0.45);
+              scheduleNote(3135.96, off, 0.16, 'sine', 0.30);
+            });
+          } else if (tone === 'siren') {
+            const totalSweep = isInsistent ? 0.94 : 0.36;
+            const peakTime = isInsistent ? 0.44 : 0.18;
+            const endTime = isInsistent ? 0.90 : 0.34;
+            const sweepLayer = (type, mul, fScale) => {
+              const osc = ctx.createOscillator();
+              const g = ctx.createGain();
+              osc.type = type;
+              osc.frequency.setValueAtTime(680 * fScale, now);
+              if (typeof osc.frequency.exponentialRampToValueAtTime === 'function') {
+                osc.frequency.exponentialRampToValueAtTime(1480 * fScale, now + peakTime);
+                osc.frequency.exponentialRampToValueAtTime(700 * fScale, now + endTime);
+              }
+              g.gain.setValueAtTime(0.0001, now);
+              if (typeof g.gain.exponentialRampToValueAtTime === 'function') {
+                g.gain.exponentialRampToValueAtTime(Math.max(0.002, gainPeak * mul), now + 0.02);
+                g.gain.exponentialRampToValueAtTime(Math.max(0.002, gainPeak * mul * 0.90), now + Math.max(0.08, totalSweep - 0.10));
+                g.gain.exponentialRampToValueAtTime(0.0001, now + totalSweep);
+              }
+              osc.connect(g);
+              g.connect(dest);
+              osc.start(now);
+              osc.stop(now + totalSweep + 0.02);
+            };
+            sweepLayer('sawtooth', isInsistent ? 0.78 : 0.62, 1.0);
+            sweepLayer('square', isInsistent ? 0.42 : 0.32, 0.503);
           }
           return true;
         } catch (err) {
@@ -2604,7 +2680,7 @@
         logoExplodeTimer = setTimeout(() => {
           overlay.classList.add('hidden');
           overlay.innerHTML = '';
-        }, 950);
+        }, 820);
         return true;
       }
 
@@ -2652,7 +2728,8 @@
       function triggerWorkoutAlert(opts) {
         const cfg = opts || {};
         const isStrong = Boolean(cfg.isPR || cfg.type === 'rest_end' || cfg.type === 'cardio_done' || cfg.type === 'cardio_interval' || cfg.type === 'alarm_loop');
-        playAlertTone(cfg.soundTone, cfg.soundVolume);
+        const useInsistent = Boolean(cfg.insistent || cfg.type === 'alarm_loop');
+        playAlertTone(cfg.soundTone, cfg.soundVolume, { insistent: useInsistent });
         triggerHaptic(cfg.hapticPattern || (isStrong ? [95, 45, 95] : 28));
         triggerLogoExplosion({ badge: cfg.badge || (cfg.isPR ? 'NOVO PR!' : 'AUTOMATE GYM'), force: cfg.force });
         triggerScreenOrTorchFlash({ force: cfg.force, tryTorch: cfg.tryTorch !== false });
@@ -2717,8 +2794,9 @@
         state.alertLoop.lastPulseAt = Date.now();
         triggerWorkoutAlert({
           type: 'alarm_loop',
+          insistent: true,
           badge: state.alertLoop.badge || 'TEMPO ESGOTADO!',
-          hapticPattern: [120, 55, 120]
+          hapticPattern: [200, 60, 200]
         });
         renderAlarmBanner();
         return true;
@@ -2961,10 +3039,7 @@
         }
         tickCardioTimers(log);
         if (state.alertLoop && state.alertLoop.active) {
-          state.alertLoop._secMod = ((state.alertLoop._secMod || 0) + 1) % 2;
-          if (state.alertLoop._secMod === 0) {
-            fireAlarmLoopPulse();
-          }
+          fireAlarmLoopPulse();
         }
       }, 1000);
 
@@ -7386,8 +7461,9 @@
 
         const tonesHtml = Object.entries(ALERT_TONE_META).map(([id, tm]) => {
           const active = state.alertPrefs.soundTone === id;
+          const spanCls = id === 'mute' ? 'col-span-2 ' : '';
           return `
-            <button data-pers-tone="${id}" type="button" class="min-h-[48px] p-2.5 rounded-xl border text-left space-y-0.5 cursor-pointer ${
+            <button data-pers-tone="${id}" type="button" class="${spanCls}min-h-[48px] p-2.5 rounded-xl border text-left space-y-0.5 cursor-pointer ${
               active ? 'soft-primary-bg border-2 soft-primary-border' : 'bg-[var(--content)] border-[var(--card-border)]'
             }">
               <div class="flex items-center justify-between gap-1">
@@ -8167,7 +8243,7 @@
               state.alertPrefs.soundTone = btn.dataset.persTone;
               saveAlertPrefs();
               triggerHaptic(12);
-              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone);
+              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume, { insistent: true });
               render();
             };
           });
@@ -8175,11 +8251,11 @@
           const prevSoundBtn = document.getElementById('btn-preview-sound');
           if (prevSoundBtn) prevSoundBtn.onclick = () => {
             if (state.alertPrefs.soundTone === 'mute') {
-              showToast('Timbre está em Mudo. Escolha Biptonal, Pulso Suave ou Sino de Academia para ouvir.');
+              showToast('Timbre está em Mudo. Escolha Biptonal, Pulso Suave, Sino de Academia ou Sirene para ouvir.');
               return;
             }
-            playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume);
-            triggerHaptic(18);
+            playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume, { insistent: true });
+            triggerHaptic([120, 45, 120]);
             const tMeta = ALERT_TONE_META[state.alertPrefs.soundTone] || ALERT_TONE_META.biptonal;
             showToast(`▶ Tocando preview: ${tMeta.label} (${state.alertPrefs.soundVolume}%)`);
           };
@@ -8194,7 +8270,7 @@
               saveAlertPrefs();
             };
             volSlider.onchange = () => {
-              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume);
+              if (state.alertPrefs.soundTone !== 'mute') playAlertTone(state.alertPrefs.soundTone, state.alertPrefs.soundVolume, { insistent: true });
               render();
             };
           }
@@ -8244,8 +8320,8 @@
 
           const testAllBtn = document.getElementById('btn-pers-test-all');
           if (testAllBtn) testAllBtn.onclick = () => {
-            triggerWorkoutAlert({ type: 'preview', badge: 'ALERTA ATIVO!', force: true });
-            showToast('⚡ Alerta completo disparado (Som + Logo + Flash + Háptico)!');
+            triggerWorkoutAlert({ type: 'alarm_loop', badge: 'ALERTA ATIVO!', force: true, insistent: true });
+            showToast('⚡ Alerta completo disparado (Som Amplificado + Logo + Flash + Háptico)!');
           };
 
           const persResetBtn = document.getElementById('btn-pers-reset');
@@ -8256,7 +8332,7 @@
             state.savedAccentColor = 'crimson';
             state.alertPrefs = {
               soundTone: 'biptonal',
-              soundVolume: 80,
+              soundVolume: 100,
               hapticEnabled: true,
               visualIntensity: 'standard',
               logoExplosionEnabled: true,
