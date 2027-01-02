@@ -1,19 +1,19 @@
-# Automate Gym — Build Beta (`v1.8.1-clean-entry`)
+# Automate Gym — Build Beta (`v1.8.2-polish`)
 
 Aplicativo mobile web/PWA da **Automate Team** para registro ultrarrápido de treinos de musculação e cardio, com sincronização na nuvem (Firebase Auth + Realtime Database) e ergonomia *thumb-zone first*.
 
 - **App publicado (GitHub Pages):** https://thiagobentto-cell.github.io/automate-gym/
-- **Versão em vigor:** `v1.8.1-clean-entry`
-- **Service Worker PWA:** `automate-gym-pwa-v1-8-1` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
+- **Versão em vigor:** `v1.8.2-polish`
+- **Service Worker PWA:** `automate-gym-pwa-v1-8-2` ([sw.js](./sw.js), [manifest.webmanifest](./manifest.webmanifest))
 
-## Novidades da `v1.8.1-clean-entry`
+## Novidades da `v1.8.2-polish`
 
-- **Tela Minimalista de Apresentação & Entrada (`#auth-boot-overlay`):**
-  - **Abertura / Loading limpo:** emblema PCB interativo com montagem progressiva das anilhas, marca completa **AUTOMATE GYM** e barra fina de progresso (sem checklist, dicas ou selos de topo).
-  - **Apresentação & Entrada sem poluição:** marca centralizada sem cortes, frase curta (*"Performance, foco e evolução em cada treino."*), botão **Continuar com Google** (`h-14`), **Entrar sem conta** (`h-12`) e **Acesso Master** discreto (teclado PIN sem expor o código).
-  - **Boas-vindas enxuta:** confirmação centralizada e botão direto **Abrir Automate Gym**.
+- **Toast Superior Não Bloqueante (`#toast`):** movido para `top-[72px]` com `pointer-events-none`, evitando sobreposição nos botões secundários da aba **Hoje**.
+- **Série Ativa Acima da Dobra (`Treinar`):** botões manuais de descanso recolhidos em `#treinar-manual-rest-drawer` (ícone `⏱` `#btn-toggle-manual-rest`), cabeçalho/card compactados e `SÉRIE #1 ATUAL` exibida imediatamente abaixo do card de progressão (antes de `Passo:` e `Descanso`).
 
-## Recursos Consolidados (`v1.8.0-ux`, `v1.7.1-alarm` & `v1.6.0-unificado`)
+## Recursos Consolidados (`v1.8.1-clean-entry`, `v1.8.0-ux`, `v1.7.1-alarm` & `v1.6.0-unificado`)
+
+- **Tela Minimalista de Apresentação & Entrada (`#auth-boot-overlay`):** abertura limpa com emblema PCB interativo, apresentação sem poluição (**AUTOMATE GYM**, **Continuar com Google**, **Entrar sem conta** e **Acesso Master** discreto) e boas-vindas enxuta.
 
 - **Hoje — Início Inteligente:** Sequência Semanal real de 7 dias, Card **Sugerido para Hoje** (`TR-06 → TR-07 → TR-08 → TR-09 → TR-06`) e **Evolução vs. Semana Passada** (sem dados fictícios).
 - **Treinar — Modo Foco & Auxílios Inteligentes:** seletor recolhível, séries concluídas compactas (`44px`), card de foco no polegar, progressão + **`⚡ Repetir Tudo`**, **Calculadora de Anilhas** (barra `20 kg`), PR em tempo real (1RM Epley) e resumo pós-treino com delta de volume.
