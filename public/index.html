@@ -201,6 +201,27 @@
     .boot-halo-soft {
       background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--primary) 22%, transparent) 0%, color-mix(in srgb, var(--circuit-deep, #481018) 28%, transparent) 48%, transparent 76%);
     }
+    .brand-ambient-glow {
+      background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--primary) 30%, transparent) 0%, color-mix(in srgb, var(--circuit-deep, #481018) 24%, transparent) 42%, transparent 72%);
+    }
+    .emblem-medallion {
+      background: linear-gradient(160deg, color-mix(in srgb, var(--content) 65%, var(--card)) 0%, var(--card) 100%);
+      border: 1px solid color-mix(in srgb, var(--primary) 38%, var(--border));
+      box-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.55), 0 0 32px -12px color-mix(in srgb, var(--primary) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .cta-primary-glow {
+      box-shadow: 0 14px 30px -10px color-mix(in srgb, var(--primary) 62%, transparent);
+    }
+    .brand-sub-tracking {
+      letter-spacing: 0.26em;
+    }
+    @keyframes ringShock {
+      0% { opacity: 0.9; transform: scale(0.8); }
+      100% { opacity: 0; transform: scale(1.65); }
+    }
+    .animate-ring-shock {
+      animation: ringShock 0.68s ease-out forwards;
+    }
   </style>
   <meta name="theme-color" content="#0f0f10" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -800,7 +821,7 @@
           name: 'Atleta'
         },
         betaBuild: {
-          version: 'v1.8.0-ux',
+          version: 'v1.8.1-clean-entry',
           maxConcurrentUsers: null,
           unlimitedUsers: true,
           clientId: 'cli-' + Math.random().toString(36).slice(2, 10),
@@ -9091,36 +9112,6 @@
         }
       } catch (err) {}
 
-      const BOOT_STEPS = [
-        { pct: 25, text: 'Catálogo oficial (9 treinos • 74 exercícios)', sub: 'Carregando blocos Upper/Lower e Full Body' },
-        { pct: 52, text: 'Cache PWA offline & motor de alertas', sub: 'Preparando timer contínuo e áudio' },
-        { pct: 78, text: 'Preferências visuais e timbres', sub: 'Aplicando paleta e alto contraste' },
-        { pct: 100, text: 'Conexão segura Firebase Cloud', sub: 'Verificando sessão Google...' }
-      ];
-
-      const BOOT_TIPS = [
-        'No Modo Foco, suas séries concluídas se recolhem para destacar a série atual.',
-        'O descanso dispara automaticamente com alarme incisivo que só para quando você tocar.',
-        'Sem sinal na academia? Treine offline e sincronize depois na Conta Google.'
-      ];
-
-      function getComfortGreetingPtBr() {
-        const h = new Date().getHours();
-        if (h < 12) return 'Bom dia';
-        if (h < 18) return 'Boa tarde';
-        return 'Boa noite';
-      }
-
-      function toggleBootComfortTheme() {
-        const { useDark } = resolveActiveThemeTokens();
-        state.themeMode = useDark ? 'light' : 'dark';
-        state.savedThemeMode = state.themeMode;
-        applyThemeTokens();
-        saveVisualPrefs();
-        render();
-        renderBootGate();
-      }
-
       let bootGateTickTimer = null;
       let bootGateAutoCloseTimer = null;
       let bootGateAudioCtx = null;
@@ -9165,18 +9156,54 @@
         } catch (err) {}
       }
 
-      function buildBootChecklistHtml(pct) {
-        return BOOT_STEPS.map((st) => {
-          const done = pct >= st.pct;
-          const badgeStyle = done
-            ? 'background-color:color-mix(in srgb, var(--success) 18%, transparent); color:var(--success); border:1px solid color-mix(in srgb, var(--success) 45%, transparent)'
-            : 'background-color:var(--content); color:var(--muted-foreground); border:1px solid var(--border)';
-          const textCls = done ? 'text-[var(--foreground)] font-semibold' : 'text-[var(--muted-foreground)]';
-          return `<li class="flex items-center gap-2.5 min-w-0">
-            <span class="w-5 h-5 rounded-md flex items-center justify-center text-xs font-black shrink-0" style="${badgeStyle}">${done ? '&#10003;' : '&bull;'}</span>
-            <span class="truncate ${textCls}">${escapeHtml(st.text)}</span>
-          </li>`;
-        }).join('');
+      function buildBootBarbellSvg(withPlateIds) {
+        const idAttr = (name) => (withPlateIds ? `id="${name}" class="plate-piece"` : '');
+        return `
+          <svg class="w-28 h-16" viewBox="0 0 64 36" fill="none" aria-hidden="true">
+            <rect ${idAttr('boot-plate-l3')} x="3" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" stroke="#101012" stroke-width="0.9" />
+            <rect ${idAttr('boot-plate-l2')} x="7" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" stroke="#101012" stroke-width="0.9" />
+            <rect ${idAttr('boot-plate-l1')} x="12" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" stroke="#101012" stroke-width="1" />
+            <rect ${idAttr('boot-plate-r1')} x="46.5" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" stroke="#101012" stroke-width="1" />
+            <rect ${idAttr('boot-plate-r2')} x="52.5" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" stroke="#101012" stroke-width="0.9" />
+            <rect ${idAttr('boot-plate-r3')} x="57.5" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" stroke="#101012" stroke-width="0.9" />
+            <line x1="1" y1="18" x2="3" y2="18" stroke="var(--primary-glow)" stroke-width="2" stroke-linecap="round" class="pcb-node-pulse" />
+            <line x1="61" y1="18" x2="63" y2="18" stroke="var(--primary-glow)" stroke-width="2" stroke-linecap="round" class="pcb-node-pulse" />
+            <path d="M17.5 11.5 L23 14.5 L41 14.5 L46.5 11.5 L46.5 24.5 L41 21.5 L23 21.5 L17.5 24.5 Z" fill="#1b0d11" stroke="var(--primary)" stroke-width="1.25" stroke-linejoin="round" />
+            <path d="M18.5 14 L23 16.5 L29.5 16.5 L32 14.5 L36.5 14.5 L40 16.5 L45.5 14" stroke="var(--primary-glow)" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" class="pcb-trace-flow" />
+            <path d="M18.5 22 L23.5 19.5 L28 19.5 L31 21.5 L37.5 21.5 L40.5 19.5 L45.5 22" stroke="var(--primary)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" class="pcb-trace-flow-rev" />
+            <path d="M21 18 L27.5 18 L30.5 16 L34.5 20 L38 18 L43 18" stroke="#f8f8f8" stroke-width="0.95" stroke-linecap="round" stroke-linejoin="round" />
+            <circle cx="21" cy="18" r="1.2" fill="var(--primary-glow)" class="pcb-node-pulse" />
+            <circle cx="29.5" cy="16.5" r="1.1" fill="#f8f8f8" />
+            <circle cx="34.5" cy="20" r="1.2" fill="var(--primary-glow)" class="pcb-node-pulse" />
+            <circle cx="36.5" cy="14.5" r="1.05" fill="var(--primary-glow)" />
+            <circle cx="43" cy="18" r="1.2" fill="#f8f8f8" />
+          </svg>
+        `;
+      }
+
+      function emitBootPulse(btnId, fxId) {
+        const logoBtn = document.getElementById(btnId);
+        const fxLayer = document.getElementById(fxId);
+        if (logoBtn) {
+          logoBtn.classList.remove('animate-logo-bounce');
+          void logoBtn.offsetWidth;
+          logoBtn.classList.add('animate-logo-bounce');
+        }
+        if (fxLayer) {
+          const vectors = [
+            [0, -68], [48, -48], [68, 0], [48, 48],
+            [0, 68], [-48, 48], [-68, 0], [-48, -48]
+          ];
+          fxLayer.innerHTML =
+            '<div class="w-36 h-24 rounded-[28px] border-2 animate-ring-shock absolute" style="border-color:var(--primary-glow)"></div>' +
+            vectors.map(([x, y]) =>
+              `<span class="w-2.5 h-2.5 rounded-full absolute animate-particle-burst" style="background-color:var(--primary-glow); --px:${x}px; --py:${y}px;"></span>`
+            ).join('');
+        }
+        if (state.alertPrefs && state.alertPrefs.hapticEnabled) {
+          try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(25); } catch (err) {}
+        }
+        playBootSubtleBeep();
       }
 
       function updateBootProgressDom() {
@@ -9184,15 +9211,8 @@
         state.bootGate.progress = p;
         const pctEl = document.getElementById('boot-pct');
         const fillEl = document.getElementById('boot-bar-fill');
-        const lblEl = document.getElementById('boot-stage-label');
-        const subEl = document.getElementById('boot-stage-sub');
-        const listEl = document.getElementById('boot-checklist');
         if (pctEl) pctEl.textContent = p + '%';
         if (fillEl) fillEl.style.width = p + '%';
-        const curStep = BOOT_STEPS.find((s) => p < s.pct) || BOOT_STEPS[BOOT_STEPS.length - 1];
-        if (lblEl) lblEl.textContent = p >= 100 ? 'Tudo pronto para treinar!' : curStep.text;
-        if (subEl) subEl.textContent = p >= 100 ? 'Concluindo inicialização...' : curStep.sub;
-        if (listEl) listEl.innerHTML = buildBootChecklistHtml(p);
 
         const pairs = [
           { min: 8,  ids: ['boot-plate-l1', 'boot-plate-r1'], dx: 6 },
@@ -9205,35 +9225,14 @@
             const plate = document.getElementById(id);
             if (!plate) return;
             const sign = idx === 0 ? -1 : 1;
-            plate.style.opacity = engaged ? '1' : '0.28';
+            plate.style.opacity = engaged ? '1' : '0.25';
             plate.style.transform = engaged ? 'translateX(0px)' : `translateX(${sign * pair.dx}px)`;
           });
         });
       }
 
       function triggerBootLogoPulse() {
-        const logoBtn = document.getElementById('btn-boot-logo-pulse');
-        const fxLayer = document.getElementById('boot-pulse-fx');
-        if (logoBtn) {
-          logoBtn.classList.remove('animate-logo-bounce');
-          void logoBtn.offsetWidth;
-          logoBtn.classList.add('animate-logo-bounce');
-        }
-        if (fxLayer) {
-          const vectors = [
-            [0, -72], [52, -52], [74, 0], [52, 52],
-            [0, 72], [-52, 52], [-74, 0], [-52, -52]
-          ];
-          fxLayer.innerHTML =
-            '<div class="w-40 h-28 rounded-3xl border-2 animate-ring-shock absolute" style="border-color:var(--primary-glow)"></div>' +
-            vectors.map(([x, y]) =>
-              `<span class="w-2.5 h-2.5 rounded-full absolute animate-particle-burst" style="background-color:var(--primary-glow); --px:${x}px; --py:${y}px;"></span>`
-            ).join('');
-        }
-        if (state.alertPrefs && state.alertPrefs.hapticEnabled) {
-          try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(25); } catch (err) {}
-        }
-        playBootSubtleBeep();
+        emitBootPulse('btn-boot-logo-pulse', 'boot-pulse-fx');
         if (state.bootGate.phase === 'loading' && state.bootGate.progress < 100) {
           state.bootGate.progress = Math.min(100, state.bootGate.progress + 25);
           updateBootProgressDom();
@@ -9266,12 +9265,13 @@
 
       function submitLoginPin() {
         if (state.bootGate.pinValue.length < 4) {
-          handleLoginPinError('Informe os 4 dígitos do PIN Master.');
+          handleLoginPinError('Digite os 4 dígitos');
           return;
         }
         if (state.bootGate.pinValue === state.masterAuth.pin) {
           state.bootGate.pinValue = '';
           state.bootGate.pinError = '';
+          state.bootGate.pinOpen = false;
           state.accountRole = 'master';
           state.masterAuth.unlocked = true;
           state.activeTab = 'admin';
@@ -9282,7 +9282,7 @@
         } else {
           state.bootGate.pinValue = '';
           updateLoginPinSlotsDom();
-          handleLoginPinError('PIN incorreto. Acesso exclusivo do Master.');
+          handleLoginPinError('PIN incorreto');
         }
       }
 
@@ -9322,185 +9322,74 @@
         const overlay = document.getElementById('auth-boot-overlay');
         if (!overlay || !state.bootGate.active || state.bootGate.phase === 'closed') return;
         overlay.classList.remove('hidden');
-        const { useDark } = resolveActiveThemeTokens();
-        const themeToggleLabel = useDark ? '☀️ Claro' : '🌙 Escuro';
-        const themeToggleBtnHtml = `<button id="btn-boot-comfort-theme" type="button" aria-label="Alternar conforto visual entre Claro e Escuro" class="min-h-[44px] px-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-xs font-bold text-[var(--foreground)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform shrink-0">${themeToggleLabel}</button>`;
 
         if (state.bootGate.phase === 'loading') {
           overlay.innerHTML = `
-            <section id="boot-screen-loading" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold px-2.5 py-1.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] truncate">Preparando seu Ambiente</span>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  ${themeToggleBtnHtml}
-                  <span class="text-xs font-bold px-2.5 py-1.5 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] tabular-nums">${escapeHtml(state.betaBuild.version)}</span>
-                </div>
-              </div>
-
-              <div class="flex flex-col items-center justify-center gap-4 py-2">
-                <div class="relative flex items-center justify-center">
-                  <div class="boot-halo-soft w-64 h-44 rounded-full absolute pointer-events-none"></div>
-                  <div id="boot-pulse-fx" class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true"></div>
-                  <button id="btn-boot-logo-pulse" type="button" aria-label="Tocar no emblema para acelerar o preparo" class="relative z-10 w-64 h-40 rounded-[28px] boot-comfort-card border soft-primary-border flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-transform">
-                    <svg class="w-48 h-24" viewBox="0 0 64 36" fill="none" aria-hidden="true">
-                      <rect id="boot-plate-l3" class="plate-piece" x="3" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" stroke="#101012" stroke-width="0.9" />
-                      <rect id="boot-plate-l2" class="plate-piece" x="7" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" stroke="#101012" stroke-width="0.9" />
-                      <rect id="boot-plate-l1" class="plate-piece" x="12" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" stroke="#101012" stroke-width="1" />
-                      <rect id="boot-plate-r1" class="plate-piece" x="46.5" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" stroke="#101012" stroke-width="1" />
-                      <rect id="boot-plate-r2" class="plate-piece" x="52.5" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" stroke="#101012" stroke-width="0.9" />
-                      <rect id="boot-plate-r3" class="plate-piece" x="57.5" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" stroke="#101012" stroke-width="0.9" />
-                      <line x1="1" y1="18" x2="3" y2="18" stroke="var(--primary-glow)" stroke-width="2" stroke-linecap="round" class="pcb-node-pulse" />
-                      <line x1="61" y1="18" x2="63" y2="18" stroke="var(--primary-glow)" stroke-width="2" stroke-linecap="round" class="pcb-node-pulse" />
-                      <path d="M17.5 11.5 L23 14.5 L41 14.5 L46.5 11.5 L46.5 24.5 L41 21.5 L23 21.5 L17.5 24.5 Z" fill="#1b0d11" stroke="var(--primary)" stroke-width="1.25" stroke-linejoin="round" />
-                      <path d="M18.5 14 L23 16.5 L29.5 16.5 L32 14.5 L36.5 14.5 L40 16.5 L45.5 14" stroke="var(--primary-glow)" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" class="pcb-trace-flow" />
-                      <path d="M18.5 22 L23.5 19.5 L28 19.5 L31 21.5 L37.5 21.5 L40.5 19.5 L45.5 22" stroke="var(--primary)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" class="pcb-trace-flow-rev" />
-                      <path d="M21 18 L27.5 18 L30.5 16 L34.5 20 L38 18 L43 18" stroke="#f8f8f8" stroke-width="0.95" stroke-linecap="round" stroke-linejoin="round" />
-                      <circle cx="21" cy="18" r="1.2" fill="var(--primary-glow)" class="pcb-node-pulse" />
-                      <circle cx="29.5" cy="16.5" r="1.1" fill="#f8f8f8" />
-                      <circle cx="34.5" cy="20" r="1.2" fill="var(--primary-glow)" class="pcb-node-pulse" />
-                      <circle cx="36.5" cy="14.5" r="1.05" fill="var(--primary-glow)" />
-                      <circle cx="43" cy="18" r="1.2" fill="#f8f8f8" />
-                    </svg>
-                    <span class="text-xs font-bold px-3 py-1 rounded-full soft-primary-bg border soft-primary-border text-[var(--primary)]">⚡ Toque para acelerar o preparo</span>
-                  </button>
-                </div>
-
-                <div class="text-center space-y-1">
-                  <div class="flex items-center justify-center gap-2 leading-none">
-                    <span class="text-2xl font-black brand-wordmark" style="color:var(--primary-glow)">AUTOMATE</span>
-                    <span class="text-2xl font-black brand-wordmark text-[var(--foreground)]">GYM</span>
-                  </div>
-                  <p class="text-xs font-semibold text-[var(--muted-foreground)] tracking-widest uppercase">by Automate Team</p>
-                </div>
-              </div>
-
-              <div class="space-y-3">
-                <div class="rounded-3xl boot-comfort-card border border-[var(--border)] p-4 space-y-3">
-                  <div class="flex items-end justify-between gap-2">
-                    <div class="min-w-0">
-                      <p id="boot-stage-label" class="text-xs font-bold text-[var(--foreground)] truncate"></p>
-                      <p id="boot-stage-sub" class="text-xs text-[var(--muted-foreground)] truncate"></p>
-                    </div>
-                    <span id="boot-pct" class="text-2xl font-black tabular-nums text-[var(--foreground)] leading-none">0%</span>
-                  </div>
-                  <div class="w-full h-3 rounded-full bg-[var(--content)] overflow-hidden relative">
-                    <div id="boot-bar-fill" class="h-full rounded-full relative overflow-hidden progress-shimmer transition-all duration-150" style="width:0%; background-color:var(--primary)"></div>
-                  </div>
-                  <ul id="boot-checklist" class="pt-1 space-y-2 text-xs"></ul>
-                </div>
-
-                <button id="btn-boot-next-tip" type="button" class="w-full min-h-[60px] rounded-2xl bg-[var(--card)] border border-[var(--border)] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform">
-                  <div class="min-w-0 space-y-0.5">
-                    <p class="text-xs font-bold uppercase tracking-wider" style="color:var(--primary-glow)">Dica de Experiência • <span id="boot-tip-counter" class="tabular-nums">${state.bootGate.tipIdx + 1}/${BOOT_TIPS.length}</span></p>
-                    <p id="boot-tip-text" class="text-xs text-[var(--foreground)] leading-snug">${escapeHtml(BOOT_TIPS[state.bootGate.tipIdx])}</p>
-                  </div>
-                  <span class="text-xs font-bold text-[var(--muted-foreground)] shrink-0">Próx. &rsaquo;</span>
+            <section id="boot-screen-loading" class="flex-1 flex flex-col items-center justify-center px-6 py-10 gap-8 animate-screen-in">
+              <div class="relative flex items-center justify-center">
+                <div class="brand-ambient-glow w-64 h-64 rounded-full absolute pointer-events-none"></div>
+                <div id="boot-pulse-fx" class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true"></div>
+                <button id="btn-boot-logo-pulse" type="button" aria-label="Tocar no emblema Automate Gym" class="relative z-10 w-40 h-28 rounded-[30px] emblem-medallion flex items-center justify-center cursor-pointer active:scale-95 transition-transform">
+                  ${buildBootBarbellSvg(true)}
                 </button>
+              </div>
+
+              <div class="text-center space-y-2">
+                <div class="flex items-center justify-center gap-2 leading-none">
+                  <span class="text-3xl font-black brand-wordmark" style="color:var(--primary-glow)">AUTOMATE</span>
+                  <span class="text-3xl font-black brand-wordmark text-[var(--foreground)]">GYM</span>
+                </div>
+                <p class="text-xs font-semibold text-[var(--muted-foreground)] brand-sub-tracking uppercase">by Automate Team</p>
+              </div>
+
+              <div class="w-48 space-y-2.5 pt-2">
+                <div class="w-full h-1.5 rounded-full bg-[var(--content)] overflow-hidden relative">
+                  <div id="boot-bar-fill" class="h-full rounded-full relative overflow-hidden progress-shimmer transition-all duration-150" style="width:${state.bootGate.progress}%; background-color:var(--primary)"></div>
+                </div>
+                <p id="boot-pct" class="text-xs font-bold tabular-nums text-center text-[var(--muted-foreground)]">${state.bootGate.progress}%</p>
               </div>
             </section>
           `;
           updateBootProgressDom();
-          const bootThemeBtn = document.getElementById('btn-boot-comfort-theme');
-          if (bootThemeBtn) bootThemeBtn.addEventListener('click', toggleBootComfortTheme);
           const pulseBtn = document.getElementById('btn-boot-logo-pulse');
           if (pulseBtn) pulseBtn.addEventListener('click', triggerBootLogoPulse);
-          const tipBtn = document.getElementById('btn-boot-next-tip');
-          if (tipBtn) {
-            tipBtn.addEventListener('click', () => {
-              state.bootGate.tipIdx = (state.bootGate.tipIdx + 1) % BOOT_TIPS.length;
-              const cnt = document.getElementById('boot-tip-counter');
-              const txt = document.getElementById('boot-tip-text');
-              if (cnt) cnt.textContent = `${state.bootGate.tipIdx + 1}/${BOOT_TIPS.length}`;
-              if (txt) txt.textContent = BOOT_TIPS[state.bootGate.tipIdx];
-            });
-          }
           return;
         }
 
         if (state.bootGate.phase === 'login') {
-          const isCloudOk = Boolean(state.cloudAuth && state.cloudAuth.sdkAvailable !== false);
-          const greeting = getComfortGreetingPtBr();
-          const sug = getSuggestedWorkoutForToday('me');
-          const sMeta = getWorkoutMeta(sug.workoutId);
-          const badgeHtml = isCloudOk
-            ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-xl soft-success-bg border soft-success-border shrink-0" style="color:var(--success)"><span class="w-1.5 h-1.5 rounded-full" style="background-color:var(--success)"></span>Nuvem Ativa</span>`
-            : `<span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">Modo Local</span>`;
           overlay.innerHTML = `
-            <section id="boot-screen-login" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
-              <div class="space-y-4">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-12 h-11 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-center shrink-0">
-                      <svg class="w-10 h-7" viewBox="0 0 64 36" fill="none" aria-hidden="true">
-                        <rect x="3" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" />
-                        <rect x="7" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" />
-                        <rect x="12" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" />
-                        <rect x="46.5" y="5.5" width="5.5" height="25" rx="1.5" fill="#f8f8f8" />
-                        <rect x="52.5" y="9.5" width="4.5" height="17" rx="1.2" fill="#e5e5eb" />
-                        <rect x="57.5" y="13" width="3.5" height="10" rx="1" fill="#c4c4cc" />
-                        <path d="M17.5 11.5 L23 14.5 L41 14.5 L46.5 11.5 L46.5 24.5 L41 21.5 L23 21.5 L17.5 24.5 Z" fill="#1b0d11" stroke="var(--primary)" stroke-width="1.25" />
-                        <path d="M18.5 14 L23 16.5 L29.5 16.5 L32 14.5 L36.5 14.5 L40 16.5 L45.5 14" stroke="var(--primary-glow)" stroke-width="1.1" stroke-linecap="round" />
-                        <path d="M21 18 L27.5 18 L30.5 16 L34.5 20 L38 18 L43 18" stroke="#f8f8f8" stroke-width="0.9" stroke-linecap="round" />
-                        <circle cx="21" cy="18" r="1.15" fill="var(--primary-glow)" />
-                        <circle cx="34.5" cy="20" r="1.15" fill="var(--primary-glow)" />
-                        <circle cx="43" cy="18" r="1.15" fill="#f8f8f8" />
-                      </svg>
-                    </div>
-                    <div class="min-w-0 leading-tight">
-                      <div class="flex items-center gap-1.5">
-                        <span class="text-sm font-black brand-wordmark" style="color:var(--primary-glow)">AUTOMATE</span>
-                        <span class="text-sm font-black brand-wordmark text-[var(--foreground)]">GYM</span>
-                      </div>
-                      <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(greeting)} • Automate Team</p>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-1.5 shrink-0">
-                    ${themeToggleBtnHtml}
-                    ${badgeHtml}
-                  </div>
+            <section id="boot-screen-login" class="flex-1 flex flex-col justify-between px-6 pt-16 pb-8 gap-8 animate-screen-in">
+              <div class="flex-1 flex flex-col items-center justify-center text-center gap-6">
+                <div class="relative flex items-center justify-center">
+                  <div class="brand-ambient-glow w-72 h-72 rounded-full absolute pointer-events-none"></div>
+                  <div id="login-pulse-fx" class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true"></div>
+                  <button id="btn-login-logo-pulse" type="button" aria-label="Emblema Automate Gym" class="relative z-10 w-36 h-24 rounded-[28px] emblem-medallion flex items-center justify-center cursor-pointer active:scale-95 transition-transform">
+                    ${buildBootBarbellSvg(false)}
+                  </button>
                 </div>
 
-                <div class="relative rounded-3xl hero-glow-card border soft-primary-border p-5 overflow-hidden space-y-3.5">
-                  <div class="boot-halo-soft w-56 h-56 rounded-full absolute -right-14 -top-16 pointer-events-none"></div>
-                  <div class="relative space-y-2.5">
-                    <h1 id="login-hero-title" class="text-2xl font-black tracking-tight leading-snug text-[var(--foreground)]">
-                      Seu treino no foco.<br />Sem distrações.
+                <div class="space-y-3">
+                  <div class="space-y-1.5">
+                    <h1 id="login-hero-title" class="text-3xl font-black leading-none tracking-tight">
+                      <span class="brand-wordmark" style="color:var(--primary-glow)">AUTOMATE</span>
+                      <span class="brand-wordmark text-[var(--foreground)]"> GYM</span>
                     </h1>
-                    <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
-                      Séries no alcance do polegar, descanso automático inteligente e backup seguro na sua Conta Google.
-                    </p>
+                    <p class="text-xs font-semibold text-[var(--muted-foreground)] brand-sub-tracking uppercase">by Automate Team</p>
                   </div>
-
-                  <div class="relative rounded-2xl bg-[var(--card)] border border-[var(--border)] px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="text-xs text-[var(--muted-foreground)]">Pronto para hoje</p>
-                      <p class="text-xs font-bold text-[var(--foreground)] truncate">${escapeHtml(sMeta.id)} • ${escapeHtml(sMeta.name)}</p>
-                    </div>
-                    <span class="text-xs font-bold px-2.5 py-1 rounded-lg soft-primary-bg border soft-primary-border text-[var(--primary)] shrink-0">1 toque</span>
-                  </div>
-
-                  <div class="relative pt-2.5 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--foreground)]">
-                    <span class="inline-flex items-center gap-1.5">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" /></svg>
-                      Modo Foco
-                    </span>
-                    <span class="inline-flex items-center gap-1.5">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>
-                      Multi-Aparelho
-                    </span>
-                    <span class="inline-flex items-center gap-1.5">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary-glow)"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></svg>
-                      100% Offline
-                    </span>
-                  </div>
+                  <p class="text-sm text-[var(--muted-foreground)] max-w-[260px] mx-auto leading-relaxed">
+                    Performance, foco e evolução em cada treino.
+                  </p>
                 </div>
               </div>
 
-              <div class="rounded-3xl boot-comfort-card border border-[var(--border)] p-4 space-y-3">
-                ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold px-3 py-2 rounded-xl soft-error-bg border border-[var(--error)] text-[var(--error)]">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
+              <div class="space-y-3 w-full">
+                ${state.cloudAuth.errorMsg ? `<p class="text-xs font-semibold px-3 py-2 rounded-xl soft-error-bg border border-[var(--error)] text-[var(--error)] text-center">${escapeHtml(state.cloudAuth.errorMsg)}</p>` : ''}
 
-                <div class="space-y-1.5">
-                  <button id="btn-login-google" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-14 px-4 rounded-2xl text-sm font-bold flex items-center justify-center gap-3 cursor-pointer active:scale-[0.98] transition-transform disabled:opacity-65 google-cta-shadow" style="background-color:var(--primary); color:var(--primary-foreground)">
+                <button id="btn-login-google" type="button" ${state.cloudAuth.loading ? 'disabled' : ''} class="w-full h-14 px-5 rounded-2xl text-sm font-bold flex items-center justify-center gap-3 cursor-pointer active:scale-[0.98] transition-transform disabled:opacity-75 cta-primary-glow whitespace-nowrap" style="background-color:var(--primary); color:var(--primary-foreground)">
+                  ${state.cloudAuth.loading ? `
+                    <svg class="w-5 h-5 animate-spin-smooth shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><circle cx="12" cy="12" r="9" opacity="0.28" /><path d="M21 12a9 9 0 0 0-9-9" stroke-linecap="round" /></svg>
+                    <span>Conectando...</span>
+                  ` : `
                     <span class="w-8 h-8 rounded-xl bg-white flex items-center justify-center shrink-0 shadow-sm" aria-hidden="true">
                       <svg class="w-5 h-5" viewBox="0 0 24 24">
                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -9509,47 +9398,36 @@
                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
                       </svg>
                     </span>
-                    <span>${state.cloudAuth.loading ? 'Conectando ao Google...' : 'Continuar com Conta Google'}</span>
-                  </button>
-                  <p class="text-xs text-center text-[var(--muted-foreground)]">Salva e sincroniza seus treinos e recordes automaticamente.</p>
-                </div>
-
-                <button id="btn-login-offline" type="button" class="w-full h-12 px-4 rounded-2xl bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-transform">
-                  <svg class="w-4 h-4 shrink-0 text-[var(--primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                  </svg>
-                  <span>Começar Agora neste Aparelho (Sem Conta)</span>
+                    <span>Continuar com Google</span>
+                  `}
                 </button>
 
-                <div class="pt-1 border-t border-[var(--card-border)]">
-                  <button id="btn-login-toggle-pin" type="button" aria-expanded="${state.bootGate.pinOpen ? 'true' : 'false'}" aria-controls="login-pin-panel" class="w-full min-h-[44px] px-2 rounded-xl flex items-center justify-between text-xs font-semibold text-[var(--muted-foreground)] cursor-pointer">
-                    <span class="flex items-center gap-2">
-                      <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-                      Acesso Administrativo Master (PIN)
-                    </span>
-                    <span class="text-xs font-bold">${state.bootGate.pinOpen ? '&#9652;' : '&#9662;'}</span>
+                <button id="btn-login-offline" type="button" class="w-full h-12 px-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] text-sm font-semibold text-[var(--foreground)] flex items-center justify-center cursor-pointer active:scale-[0.98] transition-transform whitespace-nowrap">
+                  Entrar sem conta
+                </button>
+
+                <div class="pt-1 flex flex-col items-center">
+                  <button id="btn-login-toggle-pin" type="button" aria-expanded="${state.bootGate.pinOpen ? 'true' : 'false'}" aria-controls="login-pin-panel" class="min-h-[44px] px-4 rounded-xl text-xs font-semibold text-[var(--muted-foreground)] flex items-center gap-1.5 cursor-pointer hover:text-[var(--foreground)] transition-colors">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+                    <span>Acesso Master</span>
                   </button>
 
-                  <div id="login-pin-panel" class="${state.bootGate.pinOpen ? '' : 'hidden'} pt-2 space-y-2.5">
-                    <div id="login-pin-box" class="rounded-2xl bg-[var(--background)] border border-[var(--border)] p-3 space-y-2">
-                      <div class="flex items-center justify-between gap-2 text-xs">
-                        <span class="font-semibold text-[var(--muted-foreground)]">Digite o PIN de 4 dígitos</span>
-                        <span class="font-bold text-[var(--foreground)]">Exclusivo Master</span>
-                      </div>
-                      <div class="grid grid-cols-4 gap-2 py-1">
+                  <div id="login-pin-panel" class="${state.bootGate.pinOpen ? 'w-full pt-2 space-y-2.5 animate-screen-in' : 'hidden'}">
+                    <div id="login-pin-box" class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3 space-y-2">
+                      <div class="grid grid-cols-4 gap-2">
                         <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
                         <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
                         <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
                         <div class="login-pin-slot h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] flex items-center justify-center text-base font-black tabular-nums"></div>
                       </div>
-                      <p id="login-pin-feedback" class="${state.bootGate.pinError ? '' : 'hidden'} text-xs font-semibold text-[var(--error)]">${escapeHtml(state.bootGate.pinError)}</p>
+                      <p id="login-pin-feedback" class="${state.bootGate.pinError ? '' : 'hidden'} text-xs font-semibold text-[var(--error)] text-center">${escapeHtml(state.bootGate.pinError)}</p>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-2" role="group" aria-label="Teclado numérico PIN Master">
-                      ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button data-login-pin-key="${d}" type="button" class="h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">${d}</button>`).join('')}
-                      <button id="btn-login-pin-back" type="button" aria-label="Apagar último dígito" class="h-12 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] cursor-pointer active:scale-95 transition-transform">&#9003;</button>
-                      <button data-login-pin-key="0" type="button" class="h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">0</button>
-                      <button id="btn-login-pin-submit" type="button" class="h-12 rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-transform" style="background-color:var(--primary); color:var(--primary-foreground)">Liberar</button>
+                    <div class="grid grid-cols-3 gap-2" role="group" aria-label="Teclado numérico PIN">
+                      ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button data-login-pin-key="${d}" type="button" class="h-12 rounded-xl bg-[var(--card)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">${d}</button>`).join('')}
+                      <button id="btn-login-pin-back" type="button" aria-label="Apagar" class="h-12 rounded-xl bg-[var(--content)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] cursor-pointer active:scale-95 transition-transform">&#9003;</button>
+                      <button data-login-pin-key="0" type="button" class="h-12 rounded-xl bg-[var(--card)] border border-[var(--border)] text-sm font-bold text-[var(--foreground)] tabular-nums cursor-pointer active:scale-95 transition-transform">0</button>
+                      <button id="btn-login-pin-submit" type="button" class="h-12 rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-transform" style="background-color:var(--primary); color:var(--primary-foreground)">OK</button>
                     </div>
                   </div>
                 </div>
@@ -9558,8 +9436,8 @@
           `;
           updateLoginPinSlotsDom();
 
-          const loginThemeBtn = document.getElementById('btn-boot-comfort-theme');
-          if (loginThemeBtn) loginThemeBtn.addEventListener('click', toggleBootComfortTheme);
+          const loginPulseBtn = document.getElementById('btn-login-logo-pulse');
+          if (loginPulseBtn) loginPulseBtn.addEventListener('click', () => emitBootPulse('btn-login-logo-pulse', 'login-pulse-fx'));
           const gBtn = document.getElementById('btn-login-google');
           if (gBtn) gBtn.addEventListener('click', signInWithGoogle);
           const offBtn = document.getElementById('btn-login-offline');
@@ -9609,57 +9487,35 @@
           const isMasterProf = profKey === 'master' || profKey === 'pin_master';
           const cu = state.cloudAuth && state.cloudAuth.user;
           const displayName = (cu && cu.displayName) ? cu.displayName : (profKey === 'pin_master' ? 'Administrador Master' : state.athleteProfile.name);
-          const displayEmail = (cu && cu.email) ? cu.email : (profKey === 'pin_master' ? 'Desbloqueio local Master' : 'Sincronizado na nuvem');
-          const badgeText = profKey === 'master' ? 'Google Master Ativo' : (profKey === 'pin_master' ? 'PIN • Master Ativo' : 'Nuvem Google • Atleta');
-          const tabs = isMasterProf ? ['Hoje', 'Treinar', 'Evolução', 'Cores', 'Admin'] : ['Hoje', 'Treinar', 'Evolução', 'Cores'];
-          const accentOk = isMasterProf ? 'var(--primary-glow)' : 'var(--success)';
-          const sug = getSuggestedWorkoutForToday('me');
-          const sMeta = getWorkoutMeta(sug.workoutId);
+          const displaySub = (cu && cu.email) ? cu.email : (isMasterProf ? 'Painel Admin ativo' : 'Sincronizado');
+          const statusLine = profKey === 'master' ? 'Google Master Ativo' : (isMasterProf ? 'Acesso Master liberado' : 'Conta conectada com sucesso');
+          const ringColor = isMasterProf ? 'var(--primary-glow)' : 'var(--success)';
           overlay.innerHTML = `
-            <section id="boot-screen-welcome" class="flex-1 flex flex-col justify-between px-5 pt-6 pb-6 gap-5 animate-screen-in">
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-bold uppercase tracking-widest text-[var(--muted-foreground)]">Sessão Pronta</span>
-                <span class="font-bold px-2.5 py-1 rounded-xl ${isMasterProf ? 'soft-primary-bg border soft-primary-border text-[var(--primary)]' : 'soft-success-bg border soft-success-border text-[var(--success)]'}">${badgeText}</span>
-              </div>
-
-              <div class="space-y-4">
-                <div class="flex flex-col items-center text-center gap-3 py-2 relative">
-                  <div class="boot-halo-soft w-36 h-36 rounded-full absolute pointer-events-none"></div>
-                  <div class="relative w-20 h-20 rounded-full border-2 flex items-center justify-center ${isMasterProf ? 'soft-primary-bg' : 'soft-success-bg'}" style="border-color:${accentOk}">
-                    <svg class="w-9 h-9" viewBox="0 0 24 24" fill="none" stroke="${accentOk}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            <section id="boot-screen-welcome" class="flex-1 flex flex-col justify-between px-6 pt-16 pb-8 gap-8 animate-screen-in">
+              <div class="flex-1 flex flex-col items-center justify-center text-center gap-6">
+                <div class="relative flex items-center justify-center">
+                  <div class="brand-ambient-glow w-52 h-52 rounded-full absolute pointer-events-none"></div>
+                  <div class="relative w-20 h-20 rounded-full border-2 flex items-center justify-center bg-[var(--card)] shadow-xl" style="border-color:${ringColor}">
+                    <svg class="w-9 h-9" viewBox="0 0 24 24" fill="none" stroke="${ringColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                   </div>
-                  <div class="relative space-y-1">
-                    <h2 class="text-xl font-black text-[var(--foreground)]">${isMasterProf ? 'Bem-vindo, Master!' : 'Pronto para treinar!'}</h2>
-                    <p class="text-xs text-[var(--muted-foreground)]">${isMasterProf ? 'Aba Admin e Compartilhar liberados' : 'Histórico conectado com segurança'}</p>
-                  </div>
-                </div>
-
-                <div class="rounded-2xl boot-comfort-card border border-[var(--border)] p-4 flex items-center gap-3">
-                  <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-sm font-black shrink-0 ${isMasterProf ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]'}">${escapeHtml(getInitials(displayName))}</div>
-                  <div class="min-w-0 space-y-0.5">
-                    <p class="text-sm font-bold text-[var(--foreground)] truncate">${escapeHtml(displayName)}</p>
-                    <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(displayEmail)}</p>
-                  </div>
-                </div>
-
-                <div class="rounded-2xl hero-glow-card border soft-primary-border px-4 py-3 flex items-center justify-between gap-2 text-xs">
-                  <div class="min-w-0">
-                    <p class="text-[var(--muted-foreground)]">Sugerido hoje</p>
-                    <p class="font-bold text-[var(--foreground)] truncate">${escapeHtml(sMeta.id)} • ${escapeHtml(sMeta.name)}</p>
-                  </div>
-                  <span class="font-bold px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--primary)] shrink-0">Pronto</span>
                 </div>
 
                 <div class="space-y-1.5">
-                  <p class="text-xs font-semibold text-[var(--muted-foreground)] px-1">${isMasterProf ? 'Navegação liberada (5 abas):' : 'Navegação liberada (4 abas):'}</p>
-                  <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-1.5 grid ${isMasterProf ? 'grid-cols-5' : 'grid-cols-4'} gap-1 text-center text-xs font-bold">
-                    ${tabs.map((t, i) => `<div class="h-10 rounded-xl flex items-center justify-center truncate px-1 ${t === 'Admin' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : (i === 0 ? 'soft-primary-bg text-[var(--primary)]' : 'text-[var(--muted-foreground)]')}">${t}</div>`).join('')}
+                  <h2 class="text-2xl font-black text-[var(--foreground)]">Bem-vindo!</h2>
+                  <p class="text-sm text-[var(--muted-foreground)]">${statusLine}</p>
+                </div>
+
+                <div class="w-full max-w-[280px] rounded-2xl bg-[var(--card)] border border-[var(--border)] p-3.5 flex items-center gap-3">
+                  <div class="w-11 h-11 rounded-xl flex items-center justify-center text-sm font-black shrink-0" style="background-color:var(--primary); color:var(--primary-foreground)">${escapeHtml(getInitials(displayName))}</div>
+                  <div class="min-w-0 text-left">
+                    <p class="text-sm font-bold text-[var(--foreground)] truncate">${escapeHtml(displayName)}</p>
+                    <p class="text-xs text-[var(--muted-foreground)] truncate">${escapeHtml(displaySub)}</p>
                   </div>
                 </div>
               </div>
 
-              <button id="btn-welcome-enter" type="button" class="w-full h-14 rounded-2xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-bold cursor-pointer active:scale-95 transition-transform">
-                Entrar no App Agora →
+              <button id="btn-welcome-enter" type="button" class="w-full h-14 rounded-2xl text-sm font-bold cursor-pointer active:scale-[0.98] transition-transform cta-primary-glow" style="background-color:var(--primary); color:var(--primary-foreground)">
+                Abrir Automate Gym
               </button>
             </section>
           `;
